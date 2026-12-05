@@ -88,37 +88,59 @@ fi
 
 ### 4. SSL Certificate ###
 echo " Checking SSL certificate..."
-# Get domain from config or use default
-DOMAIN=$(grep -oP 'server_name\s+\K[^;]+' /etc/nginx/http.d/default.conf 2>/dev/null | head -1)
-if [ -z "$DOMAIN" ]; then
-    DOMAIN="scheduler.example.com"
-fi
+# Extract first real server_name from nginx config using BusyBox-compatible awk
+DOMAIN=$(awk '$1 == "server_name" { gsub(/[;\r]/, "", $2); if ($2 != "" && $2 != "_" && $2 != "localhost") { print $2; exit } }' /etc/nginx/http.d/default.conf 2>/dev/null || true)
 
-# Check if certificate already exists
-if certbot certificates 2>/dev/null | grep -q "$DOMAIN"; then
-    echo " Certificate for $DOMAIN already exists, skipping certbot..."
-else
-    echo " Requesting certificate for $DOMAIN..."
-    echo " NOTE: You will need to update the domain name in nginx_default.conf"
-    certbot certonly --nginx -d "$DOMAIN" -m admin@example.com --non-interactive --agree-tos || \
-        echo " WARNING: Certificate request failed. Please run certbot manually."
-fi
+case "$DOMAIN" in
+    ""|example.com|*.example.com)
+        echo " WARNING: No valid domain configured in /etc/nginx/http.d/default.conf (got '${DOMAIN:-none}'). Skipping certbot."
+        echo " NOTE: Update server_name in nginx_default.conf and run certbot manually."
+        ;;
+    *)
+        # Check if certificate already exists
+        if [ -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ] || certbot certificates 2>/dev/null | grep -Fq "$DOMAIN"; then
+            echo " Certificate for $DOMAIN already exists, skipping certbot..."
+        else
+            echo " Requesting certificate for $DOMAIN..."
+            if [ -n "${CERTBOT_EMAIL:-}" ]; then
+                certbot certonly --nginx -d "$DOMAIN" -m "$CERTBOT_EMAIL" --non-interactive --agree-tos || \
+                    echo " WARNING: Certificate request failed. Please run certbot manually."
+            else
+                certbot certonly --nginx -d "$DOMAIN" --register-unsafely-without-email --non-interactive --agree-tos || \
+                    echo " WARNING: Certificate request failed. Please run certbot manually."
+            fi
+        fi
+        ;;
+esac
 
 ### 5. Start Services ###
 echo " Starting services..."
-/etc/init.d/nginx start       2>/dev/null || true
-/etc/init.d/php-fpm84 start  2>/dev/null || true
+if /etc/init.d/nginx status >/dev/null 2>&1; then
+    if nginx -t >/dev/null 2>&1; then
+        /etc/init.d/nginx reload 2>/dev/null || true
+    else
+        echo " WARNING: nginx config test failed; skipping reload. Run 'nginx -t' to inspect."
+    fi
+else
+    /etc/init.d/nginx start 2>/dev/null || true
+fi
+
+if ! /etc/init.d/php-fpm84 status >/dev/null 2>&1; then
+    /etc/init.d/php-fpm84 start 2>/dev/null || true
+fi
 
 ### 6. Database Setup (only if not already initialized) ###
 echo " Checking database..."
-if [ ! -d /var/lib/mysql/mysql ] || [ ! -f /etc/mysql/my.cnf ]; then
+if /etc/init.d/mariadb status >/dev/null 2>&1; then
+    echo " MariaDB is already running, skipping setup..."
+elif [ -d /var/lib/mysql/mysql ]; then
+    echo " MariaDB already initialized, skipping setup..."
+    /etc/init.d/mariadb start 2>/dev/null || true
+else
     echo " Initializing MariaDB..."
     /etc/init.d/mariadb setup
-else
-    echo " MariaDB already initialized, skipping setup..."
+    /etc/init.d/mariadb start 2>/dev/null || true
 fi
-
-/etc/init.d/mariadb start 2>/dev/null || true
 
 ### 7. phpMyAdmin Setup (if installed) ###
 if [ -d /usr/share/webapps/phpmyadmin ]; then
@@ -137,8 +159,26 @@ chmod -R 777 /uploads
 
 ### 9. Database Timezone Data ###
 echo " Loading timezone data..."
-mariadb-tzinfo-to-sql /usr/share/zoneinfo 2>/dev/null | mariadb -u root -p mysql 2>/dev/null || \
-    echo " Warning: Could not load timezone data (may already be loaded)"
+TZ_COUNT=$(mariadb -u root -Nse "SELECT COUNT(*) FROM mysql.time_zone_name;" 2>/dev/null || echo "")
+case "$TZ_COUNT" in
+    ''|*[!0-9]*)
+        TZ_IS_NUM=0
+        ;;
+    *)
+        TZ_IS_NUM=1
+        ;;
+esac
+if [ "$TZ_IS_NUM" -eq 1 ] && [ "$TZ_COUNT" -gt 0 ]; then
+    echo " Timezone data already loaded ($TZ_COUNT entries), skipping..."
+elif [ ! -d /usr/share/zoneinfo ]; then
+    echo " Warning: /usr/share/zoneinfo not found (install tzdata package to load timezone data)"
+elif [ "$TZ_IS_NUM" -eq 1 ]; then
+    mariadb-tzinfo-to-sql /usr/share/zoneinfo 2>/dev/null | mariadb -u root mysql 2>/dev/null || \
+        echo " Warning: Could not load timezone data"
+else
+    echo " Warning: Could not connect to MariaDB as root without password; skipping timezone load."
+    echo " Run manually: mariadb-tzinfo-to-sql /usr/share/zoneinfo | mariadb -u root -p mysql"
+fi
 
 ### 10. Final Status ###
 echo ""
@@ -148,7 +188,7 @@ echo " Services configured:"
 echo "   - Nginx: /etc/nginx/http.d/default.conf"
 echo "   - PHP-FPM: php84-fpm"
 echo "   - MariaDB: /var/lib/mysql"
-echo "   - Certbot: ${DOMAIN}"
+echo "   - Certbot: ${DOMAIN:-not configured}"
 echo ""
 echo " Next steps:"
 echo "   1. Update db_info.conf with database credentials"
