@@ -69,6 +69,15 @@ function create_aggregate_rrd($filename)
     shell_exec($cmd);
 }
 
+// Collect configured stream names so totals are consistently initialized
+$configured_streams = [];
+foreach ($nodes as $config) {
+    foreach ($config['map'] as $stream_name) {
+        $configured_streams[$stream_name] = true;
+    }
+}
+$configured_streams = array_keys($configured_streams);
+
 // 4. MAIN POLLER LOOP
 echo "Starting Poller...\n";
 $last_rrd_update = 0;
@@ -78,16 +87,23 @@ while (true) {
 
     // Structure for JSON output
     $live_data = [
+        'updated_at' => time(),
+        'nodes_configured' => count($nodes),
+        'nodes_responding' => 0,
         'grand_total' => 0,
         'totals' => [],
         'nodes' => []
     ];
+    foreach ($configured_streams as $stream_name) {
+        $live_data['totals'][$stream_name] = ['total' => 0, 'high' => 0, 'med' => 0, 'low' => 0];
+    }
 
     // Structure for RRD Queuing
     $rrd_updates = [
         'nodes' => [],     // Key: WRHU_Origin-NY
         'aggregates' => [] // Key: WRHU
     ];
+    $polled_streams = [];
 
     // --- A. FETCH DATA ---
     foreach ($nodes as $node_name => $config) {
@@ -95,13 +111,14 @@ while (true) {
         // SSH Command (Tailscale optimized)
         // grep -r . outputs: filename:value
         $cmd = sprintf(
-            "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=2 %s@%s 'grep -r . /tmp/hls_stats'",
+            "ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=2 %s@%s 'grep -r . /tmp/hls_stats' 2>/dev/null",
             $ssh_user,
             $config['host']
         );
         $output = shell_exec($cmd);
 
         if ($output) {
+            $live_data['nodes_responding']++;
             $lines = explode("\n", trim($output));
 
             // Prepare node array in JSON
@@ -109,6 +126,7 @@ while (true) {
 			$nodeTotal = 0;
 
             foreach ($lines as $line) {
+                $line = trim($line);
                 // Parse: /path/stream1_total:50
                 if (preg_match('/\/([^\/]+)_(total|high|medium|low|max):(\d+)$/', $line, $matches)) {
                     $raw_stream = $matches[1];
@@ -118,6 +136,7 @@ while (true) {
                     // Only process if mapped in config
                     if (isset($config['map'][$raw_stream])) {
                         $k = $config['map'][$raw_stream]; // e.g., WRHU
+                        $polled_streams[$k] = true;
 
                         // 1. Initialize Objects if needed
                         if (!isset($live_data['totals'][$k])) {
@@ -155,8 +174,12 @@ while (true) {
 		}
     }
 
-    // --- B. SAVE JSON (Instant Live View) ---
-    file_put_contents($json_file, json_encode($live_data));
+    // --- B. SAVE JSON (Instant Live View, atomic write) ---
+    $tmp_file = $json_file . '.tmp';
+    if (file_put_contents($tmp_file, json_encode($live_data), LOCK_EX) !== false) {
+        @chmod($tmp_file, 0644);
+        rename($tmp_file, $json_file);
+    }
 
     // --- C. UPDATE RRDs (Every 60s) ---
     if (time() - $last_rrd_update >= 60) {
@@ -170,19 +193,21 @@ while (true) {
             shell_exec("rrdtool update $f N:$val");
         }
 
-        // 2. Stream Aggregate RRDs (Long Retention)
-        foreach ($live_data['totals'] as $key => $stats) {
+        // 2. Stream Aggregate RRDs (Long Retention) - only when stream actually polled
+        foreach ($polled_streams as $key => $_) {
             $f = "$storage_dir/{$key}_Global.rrd";
             if (!file_exists($f))
                 create_aggregate_rrd($f);
-            shell_exec("rrdtool update $f N:" . $stats['total']);
+            shell_exec("rrdtool update $f N:" . $live_data['totals'][$key]['total']);
         }
 
-        // 3. Network Total RRD (Long Retention)
-        $f = "$storage_dir/Network_Total_Global.rrd";
-        if (!file_exists($f))
-            create_aggregate_rrd($f);
-        shell_exec("rrdtool update $f N:" . $live_data['grand_total']);
+        // 3. Network Total RRD (Long Retention) - avoid recording fake zeros on total node outage
+        if ($live_data['nodes_responding'] > 0) {
+            $f = "$storage_dir/Network_Total_Global.rrd";
+            if (!file_exists($f))
+                create_aggregate_rrd($f);
+            shell_exec("rrdtool update $f N:" . $live_data['grand_total']);
+        }
 
         echo "Done.\n";
         $last_rrd_update = time();

@@ -54,6 +54,9 @@ if (empty($available_streams)) {
 // Sanitize
 $stream = preg_replace('/[^a-zA-Z0-9_-]/', '', $stream);
 $node = preg_replace('/[^a-zA-Z0-9_-]/', '', $node);
+if (!preg_match('/^-[0-9]+(s|m|h|d|w|week|weeks|month|months|y|year|years)$/i', $period)) {
+    $period = '-24h';
+}
 
 $cmd_parts = [];
 $xport_parts = [];
@@ -84,10 +87,10 @@ if ($stream === 'Network_Total') {
         }
 
         if (!empty($sum_parts)) {
-            // RPN: val1,val2,+,val3,+...
+            // RPN: val1,val2,ADDNAN,val3,ADDNAN...
             $cdef_expr = $sum_parts[0];
             for ($k = 1; $k < count($sum_parts); $k++) {
-                $cdef_expr .= "," . $sum_parts[$k] . ",+";
+                $cdef_expr .= "," . $sum_parts[$k] . ",ADDNAN";
             }
             $cmd_parts[] = "CDEF:totalMax=$cdef_expr";
             $cmd_parts[] = "CDEF:totalMaxCeil=totalMax,CEIL";
@@ -141,7 +144,7 @@ if ($stream === 'Network_Total') {
     if (!empty($avg_parts)) {
         $avg_expr = $avg_parts[0];
         for ($k = 1; $k < count($avg_parts); $k++) {
-            $avg_expr .= "," . $avg_parts[$k] . ",+";
+            $avg_expr .= "," . $avg_parts[$k] . ",ADDNAN";
         }
         $cmd_parts[] = "CDEF:totalAvg=$avg_expr";
         $xport_parts[] = "XPORT:totalAvg:\"Total Average\"";
@@ -151,7 +154,7 @@ if ($stream === 'Network_Total') {
     if (!empty($max_parts)) {
         $max_expr = $max_parts[0];
         for ($k = 1; $k < count($max_parts); $k++) {
-            $max_expr .= "," . $max_parts[$k] . ",+";
+            $max_expr .= "," . $max_parts[$k] . ",ADDNAN";
         }
         $cmd_parts[] = "CDEF:totalMax=$max_expr";
         $cmd_parts[] = "CDEF:totalMaxCeil=totalMax,CEIL";
@@ -172,7 +175,7 @@ if ($stream === 'Network_Total') {
         }
         $rpn_tot = $m_parts[0];
         for ($k = 1; $k < count($m_parts); $k++) {
-            $rpn_tot .= "," . $m_parts[$k] . ",+";
+            $rpn_tot .= "," . $m_parts[$k] . ",ADDNAN";
         }
         $cmd_max = "rrdtool graph $dev_null --start $start_ts --end $end_ts$def_str CDEF:totMax=$rpn_tot VDEF:vmax=totMax,MAXIMUM PRINT:vmax:\"%lf\"";
         exec($cmd_max, $max_out, $max_ret);
@@ -246,11 +249,13 @@ if ($is_custom_range) {
 }
 
 // Execute
-exec($cmd, $output, $return_var);
+exec($cmd . " 2>&1", $output, $return_var);
 
 if ($return_var !== 0) {
+    error_log("RRDTool xport failed ($return_var): " . implode(' ', array_slice($output, 0, 5)));
     echo json_encode([
         'error' => 'RRDTool failed',
+        'details' => trim(implode(' ', array_slice($output, 0, 3))),
         'max_listeners' => $max_listeners,
         'available_streams' => $available_streams
     ]);

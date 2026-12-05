@@ -1,6 +1,5 @@
 <?php
 require_once 'auth.php';
-require_once 'auth.php';
 // require_role(['admin', 'user']); // Allow all authenticated users
 ?>
 <!DOCTYPE html>
@@ -193,6 +192,58 @@ require_once 'auth.php';
         .center-wrap {
             text-align: center;
         }
+
+        /* --- STATUS & EMPTY STATES --- */
+        .stats-status-banner {
+            max-width: 800px;
+            margin: 0 auto 20px auto;
+            padding: 12px 16px;
+            border-radius: 6px;
+            font-size: 0.9rem;
+            border: 1px solid #444;
+            background: #252525;
+            color: #ddd;
+            text-align: center;
+        }
+
+        .stats-status-banner.warning {
+            border-color: #ff9800;
+            background: rgba(255, 152, 0, 0.12);
+            color: #ffcc80;
+        }
+
+        .stats-status-banner.error {
+            border-color: #ff5555;
+            background: rgba(255, 85, 85, 0.12);
+            color: #ff9999;
+        }
+
+        .chart-empty-msg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 16px;
+            color: #777;
+            font-size: 0.9rem;
+            pointer-events: none;
+        }
+
+        .empty-grid-state {
+            grid-column: 1 / -1;
+            background: #1e1e1e;
+            border: 1px dashed #333;
+            border-radius: 8px;
+            padding: 32px 20px;
+            text-align: center;
+            color: #888;
+            font-size: 0.95rem;
+        }
     </style>
 </head>
 
@@ -205,14 +256,16 @@ require_once 'auth.php';
 
             <!-- Time Selection Controls -->
             <div class="controls-container">
-                <button class="time-btn" onclick="setPeriod('-1h')">1 Hour</button>
-                <button class="time-btn" onclick="setPeriod('-3h')">3 Hours</button>
-                <button class="time-btn active" onclick="setPeriod('-24h')">24 Hours</button>
-                <button class="time-btn" onclick="setPeriod('-1week')">1 Week</button>
-                <button class="time-btn" onclick="setPeriod('-3month')">3 Months</button>
-                <button class="time-btn" onclick="setPeriod('-3year')">3 Years</button>
+                <button class="time-btn" onclick="setPeriod('-1h', this)">1 Hour</button>
+                <button class="time-btn" onclick="setPeriod('-3h', this)">3 Hours</button>
+                <button class="time-btn active" onclick="setPeriod('-24h', this)">24 Hours</button>
+                <button class="time-btn" onclick="setPeriod('-1week', this)">1 Week</button>
+                <button class="time-btn" onclick="setPeriod('-3month', this)">3 Months</button>
+                <button class="time-btn" onclick="setPeriod('-3year', this)">3 Years</button>
             </div>
         </div>
+
+        <div id="stats-status-banner" class="stats-status-banner" style="display:none;"></div>
 
         <!-- NETWORK TOTAL CARD (Fixed at Top) -->
         <div class="card grand-total" style="max-width: 800px; margin: 0 auto;">
@@ -225,6 +278,7 @@ require_once 'auth.php';
             </div>
             <div class="graph-container">
                 <canvas id="chart-Network_Total"></canvas>
+                <div class="chart-empty-msg" id="chart-msg-Network_Total" style="display:none;"></div>
             </div>
         </div>
 
@@ -241,12 +295,14 @@ require_once 'auth.php';
             const charts = {}; // Store Chart instances
 
             // 1. Handle Time Period Switching
-            function setPeriod(period) {
+            function setPeriod(period, btn) {
                 currentPeriod = period;
 
                 // Update UI buttons
-                document.querySelectorAll('.time-btn').forEach(btn => btn.classList.remove('active'));
-                event.target.classList.add('active');
+                document.querySelectorAll('.time-btn').forEach(b => b.classList.remove('active'));
+                if (btn) {
+                    btn.classList.add('active');
+                }
 
                 // Force refresh of graphs immediately
                 updateDashboard(true);
@@ -255,6 +311,7 @@ require_once 'auth.php';
             // 2. Toggle Server Breakdown Accordion
             function toggleDetails(id) {
                 const el = document.getElementById(id);
+                if (!el) return;
                 if (el.style.display === 'block') {
                     el.style.display = 'none';
                 } else {
@@ -262,60 +319,146 @@ require_once 'auth.php';
                 }
             }
 
+            function escapeHtml(str) {
+                if (str === null || str === undefined) return '';
+                return String(str).replace(/[&<>"']/g, function (m) {
+                    return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m];
+                });
+            }
+
+            function toDomId(key) {
+                return String(key).replace(/[^a-zA-Z0-9_-]/g, '_');
+            }
+
+            function setStatusBanner(message, level = 'warning') {
+                const banner = document.getElementById('stats-status-banner');
+                if (!banner) return;
+                if (!message) {
+                    banner.style.display = 'none';
+                    banner.className = 'stats-status-banner';
+                    banner.textContent = '';
+                    return;
+                }
+                banner.className = 'stats-status-banner ' + level;
+                banner.textContent = message;
+                banner.style.display = 'block';
+            }
+
+            function setChartMessage(key, message) {
+                const msgEl = document.getElementById(`chart-msg-${toDomId(key)}`);
+                if (!msgEl) return;
+                if (!message) {
+                    msgEl.style.display = 'none';
+                    msgEl.textContent = '';
+                } else {
+                    msgEl.textContent = message;
+                    msgEl.style.display = 'flex';
+                }
+            }
+
             // 3. Main Update Function
             async function updateDashboard(forceGraphRefresh = false) {
                 try {
+                    if (typeof Chart === 'undefined') {
+                        setStatusBanner('Chart.js library failed to load. Graphs cannot be rendered.', 'error');
+                    }
+
                     // Fetch JSON with cache busting
                     const response = await fetch('api_stats.php?nocache=' + Date.now());
-                    if (!response.ok) throw new Error("Network response was not ok");
+                    if (!response.ok) throw new Error('Network response was not ok (' + response.status + ')');
+
+                    const contentType = response.headers.get('content-type') || '';
+                    if (!contentType.includes('application/json')) {
+                        setStatusBanner('Session expired or unexpected response from server. Please reload and log in.', 'error');
+                        return;
+                    }
 
                     const data = await response.json();
                     const grid = document.getElementById('grid-container');
 
-                    // --- A. UPDATE NETWORK TOTAL (Top Card) ---
-                    if (data.grand_total !== undefined) {
-                        // Update Text
-                        document.getElementById('stat-Network_Total').innerText = data.grand_total.toLocaleString();
-
-                        // Update Peak - DEPRECATED (Now calculated from graph)
-                        // if (!sessionPeaks['Network_Total'] || data.grand_total > sessionPeaks['Network_Total']) {
-                        //     sessionPeaks['Network_Total'] = data.grand_total;
-                        // }
-                        // document.getElementById('peak-Network_Total').innerText = sessionPeaks['Network_Total'].toLocaleString();
-
-                        // Update Graph
-                        updateGraph('Network_Total', currentPeriod, forceGraphRefresh);
+                    // Update status banner based on poller / RRD state
+                    if (typeof Chart !== 'undefined') {
+                        if (data.error) {
+                            const suffix = data.has_rrd_data ? ' Showing historical graphs where available.' : '';
+                            setStatusBanner(data.error + '.' + suffix, 'warning');
+                        } else if (data.stale) {
+                            const ageText = (data.age_seconds !== null && data.age_seconds !== undefined)
+                                ? ` (last updated ${data.age_seconds}s ago)`
+                                : '';
+                            setStatusBanner(`Live statistics are stale${ageText}. Check that the stats poller service is running.`, 'warning');
+                        } else if (data.nodes_configured > 0 && data.nodes_responding === 0) {
+                            setStatusBanner(`Stats poller is running, but 0 of ${data.nodes_configured} streaming nodes responded. Check Tailscale/SSH connectivity.`, 'warning');
+                        } else {
+                            setStatusBanner(null);
+                        }
                     }
 
-                    // --- B. UPDATE STREAM CARDS ---
-                    // We iterate over the 'totals' object in the JSON
-                    for (const [key, stats] of Object.entries(data.totals)) {
+                    // --- A. UPDATE NETWORK TOTAL (Top Card) ---
+                    if (data.grand_total !== undefined && data.grand_total !== null) {
+                        document.getElementById('stat-Network_Total').innerText = Number(data.grand_total).toLocaleString();
+                    } else {
+                        document.getElementById('stat-Network_Total').innerText = '--';
+                    }
+                    // Always attempt to load Network_Total historical graph even if live_stats.json is missing
+                    updateGraph('Network_Total', currentPeriod, forceGraphRefresh);
 
-                        let card = document.getElementById(`card-${key}`);
+                    // --- B. UPDATE STREAM CARDS ---
+                    const totalsObj = (data.totals && !Array.isArray(data.totals) && typeof data.totals === 'object')
+                        ? data.totals
+                        : {};
+
+                    const streamKeys = new Set(Object.keys(totalsObj));
+                    if (Array.isArray(data.available_streams)) {
+                        for (const s of data.available_streams) {
+                            if (s && s !== 'Network_Total') {
+                                streamKeys.add(s);
+                            }
+                        }
+                    }
+
+                    if (streamKeys.size === 0) {
+                        if (!grid.querySelector('.empty-grid-state')) {
+                            grid.innerHTML = '<div class="empty-grid-state">No live or historical stream statistics are available yet. Ensure the stats poller service is running and nodes are reachable.</div>';
+                        }
+                        return;
+                    }
+
+                    const emptyStateEl = grid.querySelector('.empty-grid-state');
+                    if (emptyStateEl) {
+                        emptyStateEl.remove();
+                    }
+
+                    for (const key of streamKeys) {
+                        const stats = totalsObj[key] || null;
+                        const safeKey = escapeHtml(key);
+                        const domKey = toDomId(key);
+
+                        let card = document.getElementById(`card-${domKey}`);
 
                         // 1. Create Card if it doesn't exist
                         if (!card) {
                             card = document.createElement('div');
                             card.className = 'card';
-                            card.id = `card-${key}`;
+                            card.id = `card-${domKey}`;
                             card.innerHTML = `
                             <div class="card-header">
-                                <span class="stream-title">${key}</span>
+                                <span class="stream-title">${safeKey}</span>
                                 <div class="stat-group">
-                                    <div class="live-stat" id="stat-${key}">--</div>
-                                    <div class="peak-stat">Peak: <span id="peak-${key}">0</span></div>
+                                    <div class="live-stat" id="stat-${domKey}">--</div>
+                                    <div class="peak-stat">Peak: <span id="peak-${domKey}">0</span></div>
                                 </div>
                             </div>
                             <div class="metrics-row">
-                                <span>High: <b id="h-${key}">0</b></span>
-                                <span>Med: <b id="m-${key}">0</b></span>
-                                <span>Low: <b id="l-${key}">0</b></span>
+                                <span>High: <b id="h-${domKey}">0</b></span>
+                                <span>Med: <b id="m-${domKey}">0</b></span>
+                                <span>Low: <b id="l-${domKey}">0</b></span>
                             </div>
                             <div class="graph-container">
-                                <canvas id="chart-${key}"></canvas>
+                                <canvas id="chart-${domKey}"></canvas>
+                                <div class="chart-empty-msg" id="chart-msg-${domKey}" style="display:none;"></div>
                             </div>
-                            <button class="server-toggle" onclick="toggleDetails('details-${key}')">Show Node Breakdown ▼</button>
-                            <div class="server-list" id="details-${key}">
+                            <button class="server-toggle" onclick="toggleDetails('details-${domKey}')">Show Node Breakdown ▼</button>
+                            <div class="server-list" id="details-${domKey}">
                                 <!-- Node rows go here -->
                             </div>
                         `;
@@ -323,33 +466,34 @@ require_once 'auth.php';
                         }
 
                         // 2. Update Live Stats Text
-                        const total = stats.total || 0;
-                        document.getElementById(`stat-${key}`).innerText = total.toLocaleString();
-                        document.getElementById(`h-${key}`).innerText = stats.high || 0;
-                        document.getElementById(`m-${key}`).innerText = stats.med || 0;
-                        document.getElementById(`l-${key}`).innerText = stats.low || 0;
+                        if (stats) {
+                            const total = stats.total || 0;
+                            document.getElementById(`stat-${domKey}`).innerText = Number(total).toLocaleString();
+                            document.getElementById(`h-${domKey}`).innerText = stats.high || 0;
+                            document.getElementById(`m-${domKey}`).innerText = stats.med || 0;
+                            document.getElementById(`l-${domKey}`).innerText = stats.low || 0;
+                        } else {
+                            document.getElementById(`stat-${domKey}`).innerText = '--';
+                            document.getElementById(`h-${domKey}`).innerText = '0';
+                            document.getElementById(`m-${domKey}`).innerText = '0';
+                            document.getElementById(`l-${domKey}`).innerText = '0';
+                        }
 
-                        // 3. Update Session Peak - DEPRECATED (Now calculated from graph)
-                        // if (!sessionPeaks[key] || total > sessionPeaks[key]) {
-                        //     sessionPeaks[key] = total;
-                        // }
-                        // document.getElementById(`peak-${key}`).innerText = sessionPeaks[key].toLocaleString();
-
-                        // 4. Update Graph
+                        // 3. Update Graph
                         updateGraph(key, currentPeriod, forceGraphRefresh);
 
-                        // 5. Update Server Breakdown List
-                        const listContainer = document.getElementById(`details-${key}`);
+                        // 4. Update Server Breakdown List
+                        const listContainer = document.getElementById(`details-${domKey}`);
                         let listHtml = '';
 
-                        if (data.nodes) {
+                        if (data.nodes && !Array.isArray(data.nodes) && typeof data.nodes === 'object') {
                             for (const [nodeName, nodeStreams] of Object.entries(data.nodes)) {
-                                if (nodeStreams[key]) {
+                                if (nodeStreams && nodeStreams[key]) {
                                     const nodeStats = nodeStreams[key];
                                     listHtml += `
                                     <div class="server-row">
-                                        <span class="server-name">${nodeName}</span>
-                                        <span class="server-val">${nodeStats.total}</span>
+                                        <span class="server-name">${escapeHtml(nodeName)}</span>
+                                        <span class="server-val">${escapeHtml(nodeStats.total)}</span>
                                     </div>
                                 `;
                                 }
@@ -362,6 +506,7 @@ require_once 'auth.php';
 
                 } catch (error) {
                     console.error("Polling Error:", error);
+                    setStatusBanner('Unable to load statistics: ' + error.message, 'error');
                 }
             }
 
@@ -373,17 +518,53 @@ require_once 'auth.php';
                 }
 
                 try {
-                    const response = await fetch(`api_graph_data.php?s=${key}&n=Global&p=${period}`);
+                    const response = await fetch(`api_graph_data.php?s=${encodeURIComponent(key)}&n=Global&p=${encodeURIComponent(period)}`);
+                    if (!response.ok) {
+                        throw new Error('HTTP ' + response.status);
+                    }
+
                     const data = await response.json();
 
-                    const ctx = document.getElementById(`chart-${key}`);
+                    const domKey = toDomId(key);
+                    const ctx = document.getElementById(`chart-${domKey}`);
                     if (!ctx) return;
+
+                    const peakEl = document.getElementById(`peak-${domKey}`);
+
+                    if (data.error || !Array.isArray(data.datasets) || !Array.isArray(data.labels)) {
+                        if (charts[key]) {
+                            charts[key].destroy();
+                            delete charts[key];
+                        }
+                        if (peakEl) peakEl.innerText = '0';
+                        const errMsg = data.error
+                            ? (data.error + (data.details ? ' (' + data.details + ')' : ''))
+                            : 'Graph data unavailable';
+                        setChartMessage(key, errMsg);
+                        return;
+                    }
+
+                    const hasNumericData = data.labels.length > 0 && data.datasets.some(ds =>
+                        Array.isArray(ds.data) && ds.data.some(v => typeof v === 'number' && !isNaN(v))
+                    );
+
+                    if (!hasNumericData) {
+                        if (charts[key]) {
+                            charts[key].destroy();
+                            delete charts[key];
+                        }
+                        if (peakEl) peakEl.innerText = '0';
+                        setChartMessage(key, 'No data recorded for this time range');
+                        return;
+                    }
+
+                    setChartMessage(key, null);
 
                     // Calculate Peak from Graph Data
                     let graphPeak = 0;
                     const isStacked = (key === 'Network_Total');
 
-                    if (data.datasets && data.datasets.length > 0) {
+                    if (data.datasets.length > 0) {
                         // Check for "Total Peak" dataset first
                         const totalPeakIndex = data.datasets.findIndex(ds => ds.label === 'Total Peak');
 
@@ -391,7 +572,7 @@ require_once 'auth.php';
                             // Use Total Peak for the number
                             const totalPeakData = data.datasets[totalPeakIndex].data;
                             for (const val of totalPeakData) {
-                                if (val > graphPeak) graphPeak = val;
+                                if (typeof val === 'number' && !isNaN(val) && val > graphPeak) graphPeak = val;
                             }
                             // Remove it from datasets so it doesn't show on graph
                             data.datasets.splice(totalPeakIndex, 1);
@@ -403,7 +584,10 @@ require_once 'auth.php';
                                 for (let i = 0; i < length; i++) {
                                     let sum = 0;
                                     for (const ds of data.datasets) {
-                                        sum += (ds.data[i] || 0);
+                                        const v = ds.data[i];
+                                        if (typeof v === 'number' && !isNaN(v)) {
+                                            sum += v;
+                                        }
                                     }
                                     if (sum > graphPeak) graphPeak = sum;
                                 }
@@ -411,7 +595,7 @@ require_once 'auth.php';
                                 // For individual streams
                                 for (const ds of data.datasets) {
                                     for (const val of ds.data) {
-                                        if (val > graphPeak) graphPeak = val;
+                                        if (typeof val === 'number' && !isNaN(val) && val > graphPeak) graphPeak = val;
                                     }
                                 }
                             }
@@ -419,9 +603,13 @@ require_once 'auth.php';
                     }
 
                     // Update Peak UI
-                    const peakEl = document.getElementById(`peak-${key}`);
                     if (peakEl) {
                         peakEl.innerText = Math.ceil(graphPeak).toLocaleString();
+                    }
+
+                    if (typeof Chart === 'undefined') {
+                        setChartMessage(key, 'Chart.js failed to load');
+                        return;
                     }
 
                     if (charts[key]) {

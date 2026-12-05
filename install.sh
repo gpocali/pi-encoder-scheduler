@@ -22,8 +22,11 @@ apk add --no-cache \
     mariadb \
     mariadb-client \
     rrdtool \
+    screen \
     php84-gd \
     php84-cli
+
+SCRIPT_DIR=$(dirname "$0")
 
 ### 2. Service Registration (idempotent) ###
 echo " Registering services..."
@@ -31,6 +34,16 @@ rc-update add tailscale default    2>/dev/null || true
 rc-update add nginx default        2>/dev/null || true
 rc-update add php-fpm84 default    2>/dev/null || true
 rc-update add mariadb default      2>/dev/null || true
+
+mkdir -p "$SCRIPT_DIR/root/data"
+chmod 775 "$SCRIPT_DIR/root/data" 2>/dev/null || true
+
+if [ -f "$SCRIPT_DIR/etc/init.d/stats" ]; then
+    echo " Installing stats poller service..."
+    cp "$SCRIPT_DIR/etc/init.d/stats" /etc/init.d/stats
+    chmod 755 /etc/init.d/stats
+    rc-update add stats default 2>/dev/null || true
+fi
 
 ### 3. Nginx Configuration ###
 echo " Configuring nginx..."
@@ -45,7 +58,6 @@ if [ -f /etc/nginx/http.d/default.conf ]; then
 fi
 
 # Copy new config
-SCRIPT_DIR=$(dirname "$0")
 cp "$SCRIPT_DIR/nginx_default.conf" /etc/nginx/http.d/default.conf
 
 # Copy fastcgi-php.conf from repo
@@ -129,6 +141,12 @@ if ! /etc/init.d/php-fpm84 status >/dev/null 2>&1; then
     /etc/init.d/php-fpm84 start 2>/dev/null || true
 fi
 
+if [ -x /etc/init.d/stats ]; then
+    if ! /etc/init.d/stats status >/dev/null 2>&1; then
+        /etc/init.d/stats start 2>/dev/null || true
+    fi
+fi
+
 ### 6. Database Setup (only if not already initialized) ###
 echo " Checking database..."
 if /etc/init.d/mariadb status >/dev/null 2>&1; then
@@ -188,6 +206,7 @@ echo " Services configured:"
 echo "   - Nginx: /etc/nginx/http.d/default.conf"
 echo "   - PHP-FPM: php84-fpm"
 echo "   - MariaDB: /var/lib/mysql"
+echo "   - Stats Poller: /etc/init.d/stats"
 echo "   - Certbot: ${DOMAIN:-not configured}"
 echo ""
 echo " Next steps:"

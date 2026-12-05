@@ -195,7 +195,13 @@ class EventRepository
         // This is complex to do in SQL alone for recurrence logic, so we fetch candidates and filter in PHP.
         // Optimization: Fetch series where start_date <= Today AND (end_date >= Today OR NULL)
 
-        $today = gmdate('Y-m-d');
+        $tzLocal = new DateTimeZone('America/New_York');
+        $tzUtc = new DateTimeZone('UTC');
+
+        $nowLocal = new DateTime('now', $tzLocal);
+        $todayLocal = $nowLocal->format('Y-m-d');
+        $yesterdayLocal = (clone $nowLocal)->modify('-1 day')->format('Y-m-d');
+
         $sqlRecur = "
             SELECT re.*, a.filename_disk, a.mime_type, a.md5_hash, a.filename_original
             FROM recurring_events re
@@ -207,24 +213,12 @@ class EventRepository
               AND (re.end_date IS NULL OR re.end_date >= ?)
         ";
         $stmtRecur = $this->pdo->prepare($sqlRecur);
-        $stmtRecur->execute([$tagName, $today, $today]);
+        $stmtRecur->execute([$tagName, $todayLocal, $yesterdayLocal]);
         $seriesCandidates = $stmtRecur->fetchAll(PDO::FETCH_ASSOC);
 
         $activeInstances = [];
-        // Expand only for TODAY to check overlap
-        // We need to be careful with timezones. DB is UTC? 
-        // Wait, the previous code used UTC for comparisons. 
-        // Recurring events store `start_time` as TIME (local? or UTC?).
-        // Let's assume `start_time` in recurring_events is stored in LOCAL time (America/New_York) because users enter it that way.
-        // But `events` table stores `start_time` in UTC.
-        // We need to convert.
-
-        $tzLocal = new DateTimeZone('America/New_York');
-        $tzUtc = new DateTimeZone('UTC');
-
+        // Expand for a small window around NOW to handle midnight-crossing shows in local time.
         foreach ($seriesCandidates as $s) {
-            // Generate instance for today (or yesterday/tomorrow if overlap crosses midnight)
-            // Let's expand for a small window around NOW.
             $windowStart = (new DateTime('now', $tzUtc))->modify('-1 day')->format('Y-m-d H:i:s');
             $windowEnd = (new DateTime('now', $tzUtc))->modify('+1 day')->format('Y-m-d H:i:s');
 
@@ -240,15 +234,42 @@ class EventRepository
         // 3. Merge and Sort by Priority
         $all = array_merge($activeOneOffs, $activeInstances);
 
-        // Filter out exceptions from instances
-        // (If an instance is active, but there is an exception for it, the exception (one-off) would be in $activeOneOffs.
-        // We need to remove the instance if it has a matching exception.)
-
-        // Check for exceptions
+        // Filter out exceptions from instances, including rescheduled exceptions outside the current time slot.
         $exceptionKeys = [];
         foreach ($activeOneOffs as $ev) {
-            if ($ev['is_exception'] && $ev['recurring_event_id']) {
+            if (!empty($ev['is_exception']) && !empty($ev['recurring_event_id']) && !empty($ev['original_start_time'])) {
                 $exceptionKeys[$ev['recurring_event_id'] . '_' . $ev['original_start_time']] = true;
+            }
+        }
+
+        if (!empty($activeInstances)) {
+            $pairClauses = [];
+            $pairParams = [];
+            $seenPairs = [];
+            foreach ($activeInstances as $inst) {
+                $recId = (int) $inst['recurring_event_id'];
+                $origStart = $inst['start_time'];
+                $pairKey = $recId . '_' . $origStart;
+                if (!isset($seenPairs[$pairKey])) {
+                    $seenPairs[$pairKey] = true;
+                    $pairClauses[] = '(recurring_event_id = ? AND original_start_time = ?)';
+                    $pairParams[] = $recId;
+                    $pairParams[] = $origStart;
+                }
+            }
+
+            if (!empty($pairClauses)) {
+                $sqlExc = "
+                    SELECT recurring_event_id, original_start_time
+                    FROM events
+                    WHERE is_exception = 1
+                      AND (" . implode(' OR ', $pairClauses) . ")
+                ";
+                $stmtExc = $this->pdo->prepare($sqlExc);
+                $stmtExc->execute($pairParams);
+                while ($row = $stmtExc->fetch(PDO::FETCH_ASSOC)) {
+                    $exceptionKeys[$row['recurring_event_id'] . '_' . $row['original_start_time']] = true;
+                }
             }
         }
 
@@ -344,7 +365,11 @@ class EventRepository
             ";
         }
 
-        $params = [$end, $start];
+        $tzUtc = new DateTimeZone('UTC');
+        $tzLocal = new DateTimeZone('America/New_York');
+        $startLocalDate = (new DateTime($start, $tzUtc))->setTimezone($tzLocal)->modify('-1 day')->format('Y-m-d');
+        $endLocalDate = (new DateTime($end, $tzUtc))->setTimezone($tzLocal)->format('Y-m-d');
+        $params = [$endLocalDate, $startLocalDate];
 
         if ($tagId) {
             $sql .= " AND ret.tag_id = ? ";
@@ -379,19 +404,14 @@ class EventRepository
         // Determine start point for iteration: max(series_start, range_start_local)
         // Actually, simpler to iterate from series start (or optimized start) until range end or series end.
 
+        $sDate->setTime(0, 0, 0);
         $iterStart = clone $sDate;
-        // Optimization: Jump to range start if series started long ago
-        if ($iterStart < $rStart) {
-            // This is tricky for "Weekly" if we just set date to rStart. We might miss the day alignment.
-            // For now, let's just start from $sDate if it's not too far back, or do simple day math.
-            // Let's stick to simple iteration for safety unless performance is bad.
-            // Or better: $iterStart = max($sDate, $rStart converted to local minus 1 day)
-            $rStartLocal = clone $rStart;
-            $rStartLocal->setTimezone($tzLocal);
-            if ($iterStart < $rStartLocal) {
-                $iterStart = $rStartLocal;
-                $iterStart->modify('-1 day'); // Safety buffer
-            }
+        $rStartLocal = clone $rStart;
+        $rStartLocal->setTimezone($tzLocal);
+        $rStartLocal->modify('-1 day'); // Safety buffer for overnight shows
+        $rStartLocal->setTime(0, 0, 0);
+        if ($rStartLocal > $iterStart) {
+            $iterStart = $rStartLocal;
         }
 
         $iterEnd = clone $rEnd;
@@ -429,7 +449,7 @@ class EventRepository
             if ($match) {
                 // Construct Start Time
                 $startDt = clone $current;
-                $startDt->setTime($h, $m, $s);
+                $startDt->setTime((int) $h, (int) $m, (int) $s);
 
                 // Construct End Time
                 $endDt = clone $startDt;
