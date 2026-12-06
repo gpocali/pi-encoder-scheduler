@@ -708,7 +708,7 @@ footer {
     gap: 4px;
 }
 
-.filter-field > label {
+.filter-field > label:not(.filter-checkbox-label) {
     display: block;
     margin-bottom: 0;
     font-size: 0.78em;
@@ -721,7 +721,8 @@ footer {
 .filters input[type="search"] {
     width: auto;
     padding: 0.5em 0.75em;
-    min-height: 38px;
+    height: 38px;
+    line-height: normal;
     font-size: 0.95em;
     box-sizing: border-box;
 }
@@ -732,53 +733,103 @@ footer {
     gap: 6px;
 }
 
-.filters input[type="search"] {
-    min-width: 240px;
+.search-input-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
 }
 
-.btn-clear-search {
-    background: #2c2c2c;
-    color: #e0e0e0;
-    border: 1px solid var(--border-color);
+.search-input-wrap input[type="search"] {
+    min-width: 260px;
+    padding-right: 2.25rem;
+}
+
+.search-input-wrap input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.search-input-wrap .search-clear-btn {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    color: #aaa;
+    border: none;
+    border-radius: 50%;
+    font-size: 1.2rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.search-input-wrap .search-clear-btn[hidden] {
+    display: none;
+}
+
+.search-input-wrap .search-clear-btn:hover {
+    background: #3a3a3a;
+    color: #fff;
+    opacity: 1;
+}
+
+.search-input-wrap .search-clear-btn:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 1px;
 }
 
 .filter-checkbox-field {
     justify-content: flex-end;
 }
 
-.filter-checkbox-label {
+.filter-field > label.filter-checkbox-label {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    min-height: 38px;
-    padding: 0 10px;
-    margin-bottom: 0;
+    height: 38px;
+    padding: 0 12px;
+    margin: 0;
     background: #2c2c2c;
     border: 1px solid var(--border-color);
     border-radius: 4px;
     color: var(--text-color);
+    font-size: 0.95em;
     font-weight: normal;
+    line-height: 1;
     cursor: pointer;
     user-select: none;
+    white-space: nowrap;
     box-sizing: border-box;
 }
 
-.filter-checkbox-label input[type="checkbox"] {
-    width: 18px;
-    height: 18px;
+.filter-field > label.filter-checkbox-label input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
     margin: 0;
     padding: 0;
+    flex-shrink: 0;
     accent-color: var(--accent-color);
     cursor: pointer;
 }
 
+.filter-field > label.filter-checkbox-label span {
+    line-height: 1;
+}
+
 @supports not (accent-color: #bb86fc) {
-    .filter-checkbox-label {
+    .filter-field > label.filter-checkbox-label {
         position: relative;
         padding-left: 34px;
     }
 
-    .filter-checkbox-label input[type="checkbox"] {
+    .filter-field > label.filter-checkbox-label input[type="checkbox"] {
         position: absolute;
         clip-path: inset(50%);
         overflow: hidden;
@@ -790,7 +841,7 @@ footer {
         white-space: nowrap;
     }
 
-    .filter-checkbox-label input[type="checkbox"] + span::before {
+    .filter-field > label.filter-checkbox-label input[type="checkbox"] + span::before {
         content: "";
         position: absolute;
         left: 10px;
@@ -804,12 +855,12 @@ footer {
         box-sizing: border-box;
     }
 
-    .filter-checkbox-label input[type="checkbox"]:checked + span::before {
+    .filter-field > label.filter-checkbox-label input[type="checkbox"]:checked + span::before {
         background-color: var(--accent-color);
         border-color: var(--accent-color);
     }
 
-    .filter-checkbox-label input[type="checkbox"]:checked + span::after {
+    .filter-field > label.filter-checkbox-label input[type="checkbox"]:checked + span::after {
         content: "✓";
         position: absolute;
         left: 13px;
@@ -821,7 +872,7 @@ footer {
         line-height: 1;
     }
 
-    .filter-checkbox-label input[type="checkbox"]:focus-visible + span::before {
+    .filter-field > label.filter-checkbox-label input[type="checkbox"]:focus-visible + span::before {
         outline: 2px solid var(--accent-color);
         outline-offset: 2px;
     }

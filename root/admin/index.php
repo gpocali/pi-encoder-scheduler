@@ -28,6 +28,186 @@ function urlWithParam($key, $val)
     return urlWithParams([$key => $val]);
 }
 
+function buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter_tag, $hide_past)
+{
+    $series = $repo->getRecurringSeries($filter_tag, !$hide_past);
+    $oneOffs = $repo->getFutureEvents($filter_tag);
+    if (!$hide_past) {
+        $oneOffs = array_merge($oneOffs, $repo->getPastOneOffEvents($filter_tag));
+    }
+
+    $items = [];
+    $today_local = date('Y-m-d');
+    $current_year = date('Y');
+    $now_utc = new DateTime('now', new DateTimeZone('UTC'));
+    $tz_utc = new DateTimeZone('UTC');
+    $tz_ny = new DateTimeZone('America/New_York');
+    $days_map = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+    foreach ($series as $s) {
+        $is_ended = !empty($s['end_date']) && ($s['end_date'] < $today_local || $s['end_date'] < $s['start_date']);
+        $status = $is_ended ? 'Ended' : 'Recurring';
+
+        $recur_info = ucfirst($s['recurrence_type']);
+        if ($s['recurrence_type'] == 'weekly' && isset($s['recurrence_days']) && $s['recurrence_days'] !== '') {
+            $days = explode(',', $s['recurrence_days']);
+            $day_names = array_filter(array_map(function ($d) use ($days_map) {
+                return $days_map[trim($d)] ?? '';
+            }, $days));
+            if (!empty($day_names)) {
+                $recur_info .= ' (' . implode(', ', $day_names) . ')';
+            }
+        }
+
+        $time_obj = new DateTime($s['start_time']);
+        $end_time_obj = clone $time_obj;
+        $end_time_obj->modify("+{$s['duration']} seconds");
+
+        $start_sub_lines = ['Starts: ' . $s['start_date']];
+        if (!empty($s['end_date'])) {
+            $start_sub_lines[] = 'Ends: ' . $s['end_date'];
+        }
+
+        $live_tags = [];
+        foreach ($live_status as $l_status) {
+            if ($l_status['type'] == 'event' && isset($l_status['data']['recurring_event_id']) && $l_status['data']['recurring_event_id'] == $s['id']) {
+                $live_tags[] = $l_status['tag_name'];
+            }
+        }
+
+        $prio = (int) ($s['priority'] ?? 0);
+        $prio_label = 'Normal';
+        $prio_class = 'p-0';
+        if ($prio === 2) {
+            $prio_label = 'High';
+            $prio_class = 'p-2';
+        } elseif ($prio === 1) {
+            $prio_label = 'Medium';
+            $prio_class = 'p-1';
+        } elseif ($prio === -1) {
+            $prio_label = 'None';
+            $prio_class = 'p-0';
+        }
+
+        $tag_names = (string) ($s['tag_names'] ?? '');
+        $tags_csv = implode(',', array_filter(array_map('trim', explode(',', $tag_names)), function ($v) {
+            return $v !== '';
+        }));
+
+        $start_main = $time_obj->format('g:i A');
+        $end_main = $end_time_obj->format('g:i A');
+
+        $items[] = [
+            'id' => (string) $s['id'],
+            'edit_id' => 'recur_' . $s['id'] . '_0',
+            'type' => 'series',
+            'is_series' => true,
+            'is_exception' => false,
+            'is_past' => false,
+            'is_ended' => $is_ended,
+            'is_modified' => false,
+            'status' => $status,
+            'live_tags' => $live_tags,
+            'priority' => $prio,
+            'prio_label' => $prio_label,
+            'prio_class' => $prio_class,
+            'event_name' => (string) ($s['event_name'] ?? ''),
+            'tag_names' => $tag_names,
+            'tags_csv' => $tags_csv,
+            'start_main' => $start_main,
+            'start_sub_lines' => $start_sub_lines,
+            'end_main' => $end_main,
+            'end_sub_lines' => [$recur_info],
+            'start_display_plain' => $start_main,
+            'end_display_plain' => $end_main,
+            'start_ts' => null,
+            'end_ts' => null,
+            'sort_time' => $s['start_date'] . ' ' . $s['start_time'],
+            'filename_original' => (string) ($s['filename_original'] ?? 'N/A'),
+        ];
+    }
+
+    foreach ($oneOffs as $e) {
+        $start = new DateTime($e['start_time'], $tz_utc);
+        $end = new DateTime($e['end_time'], $tz_utc);
+        $is_past = ($end < $now_utc);
+        $is_exception = !empty($e['is_exception']);
+
+        $status = 'Future';
+        if ($is_past) {
+            $status = 'Past';
+        } elseif ($start <= $now_utc && $end > $now_utc) {
+            $status = 'Live';
+        } elseif ($is_exception) {
+            $status = 'Exception';
+        }
+
+        $start_local = (clone $start)->setTimezone($tz_ny);
+        $start_fmt = ($start_local->format('Y') != $current_year) ? 'M j, Y, g:i A' : 'M j, g:i A';
+        $start_display = $start_local->format($start_fmt);
+
+        $end_local = (clone $end)->setTimezone($tz_ny);
+        $end_fmt = ($end_local->format('Y') != $current_year) ? 'M j, Y, g:i A' : 'M j, g:i A';
+        $end_display = $end_local->format($end_fmt);
+
+        $prio = (int) ($e['priority'] ?? 0);
+        $prio_label = 'Normal';
+        $prio_class = 'p-0';
+        if ($prio === 2) {
+            $prio_label = 'High';
+            $prio_class = 'p-2';
+        } elseif ($prio === 1) {
+            $prio_label = 'Medium';
+            $prio_class = 'p-1';
+        } elseif ($prio === -1) {
+            $prio_label = 'None';
+            $prio_class = 'p-0';
+        }
+
+        if (isset($e['tag_names']) && $e['tag_names'] !== '') {
+            $tag_names = (string) $e['tag_names'];
+            $tags_csv = implode(',', array_filter(array_map('trim', explode(',', $tag_names)), function ($v) {
+                return $v !== '';
+            }));
+        } else {
+            $ev_tags_array = getEventTagNames($e, $pdo, $tag_names_by_id);
+            $tag_names = implode(', ', $ev_tags_array);
+            $tags_csv = implode(',', $ev_tags_array);
+        }
+
+        $items[] = [
+            'id' => (string) $e['id'],
+            'edit_id' => (string) $e['id'],
+            'type' => 'event',
+            'is_series' => false,
+            'is_exception' => $is_exception,
+            'is_past' => $is_past,
+            'is_ended' => false,
+            'is_modified' => !empty($e['is_modified']),
+            'status' => $status,
+            'live_tags' => [],
+            'priority' => $prio,
+            'prio_label' => $prio_label,
+            'prio_class' => $prio_class,
+            'event_name' => (string) ($e['event_name'] ?? ''),
+            'tag_names' => $tag_names,
+            'tags_csv' => $tags_csv,
+            'start_main' => $start_display,
+            'start_sub_lines' => [],
+            'end_main' => $end_display,
+            'end_sub_lines' => [],
+            'start_display_plain' => $start_display,
+            'end_display_plain' => $end_display,
+            'start_ts' => $start->getTimestamp(),
+            'end_ts' => $end->getTimestamp(),
+            'sort_time' => $start_local->format('Y-m-d H:i:s'),
+            'filename_original' => (string) ($e['filename_original'] ?? 'N/A'),
+        ];
+    }
+
+    return $items;
+}
+
 $user_id = $_SESSION['user_id'];
 $is_admin = is_admin();
 $allowed_tag_ids = [];
@@ -224,6 +404,7 @@ $page = isset($_GET['page']) ? max(1, (int) $_GET['page']) : 1;
 
 // $repo is already initialized
 $events = [];
+$all_list_items = [];
 $total_pages = 1;
 $total_items = 0;
 $showing_start = 0;
@@ -231,57 +412,29 @@ $showing_end = 0;
 
 if ($view == 'list') {
     // Consolidated List View
-    // 1. Get Recurring Series (include ended series only when hide_past is disabled)
-    $series = $repo->getRecurringSeries($filter_tag, !$hide_past);
+    $all_list_items = buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter_tag, $hide_past);
 
-    // 2. Get One-Offs (and Exceptions)
-    $oneOffs = $repo->getFutureEvents($filter_tag);
-    if (!$hide_past) {
-        $oneOffs = array_merge($oneOffs, $repo->getPastOneOffEvents($filter_tag));
+    if (isset($_GET['ajax']) && $_GET['ajax'] === '1') {
+        header('Content-Type: application/json; charset=UTF-8');
+        header('Cache-Control: no-store');
+        echo json_encode([
+            'items' => $all_list_items,
+            'hide_past' => $hide_past,
+            'tag_id' => $filter_tag
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
     }
 
-    // Merge and Filter
+    // Filter by type
     $combined = [];
-    $today_local = date('Y-m-d');
-    $now_utc = new DateTime('now', new DateTimeZone('UTC'));
-    $tz_utc = new DateTimeZone('UTC');
-    $tz_ny = new DateTimeZone('America/New_York');
-
-    // Process Series
-    if ($filter_type == 'all' || $filter_type == 'recurring') {
-        foreach ($series as $s) {
-            $s['type'] = 'series';
-            $s['sort_time'] = $s['start_date'] . ' ' . $s['start_time'];
-            $is_ended_series = !empty($s['end_date']) && ($s['end_date'] < $today_local || $s['end_date'] < $s['start_date']);
-            $s['is_ended_series'] = $is_ended_series;
-            $s['computed_status'] = $is_ended_series ? 'Ended' : 'Recurring';
-            $combined[] = $s;
+    foreach ($all_list_items as $item) {
+        if ($filter_type == 'recurring' && !$item['is_series']) {
+            continue;
         }
-    }
-
-    // Process One-Offs
-    if ($filter_type == 'all' || $filter_type == 'one_off') {
-        foreach ($oneOffs as $e) {
-            $e['type'] = 'event';
-            $dt_start = new DateTime($e['start_time'], $tz_utc);
-            $dt_end = new DateTime($e['end_time'], $tz_utc);
-            $dt_local = clone $dt_start;
-            $dt_local->setTimezone($tz_ny);
-            $e['sort_time'] = $dt_local->format('Y-m-d H:i:s');
-
-            $is_past = ($dt_end < $now_utc);
-            $e['is_past'] = $is_past;
-            if ($is_past) {
-                $e['computed_status'] = 'Past';
-            } elseif ($dt_start <= $now_utc && $dt_end > $now_utc) {
-                $e['computed_status'] = 'Live';
-            } elseif (!empty($e['is_exception'])) {
-                $e['computed_status'] = 'Exception';
-            } else {
-                $e['computed_status'] = 'Future';
-            }
-            $combined[] = $e;
+        if ($filter_type == 'one_off' && $item['is_series']) {
+            continue;
         }
+        $combined[] = $item;
     }
 
     // Fuzzy search filtering
@@ -313,8 +466,8 @@ if ($view == 'list') {
 
         switch ($sort_col) {
             case 'status':
-                $valA = $a['computed_status'] ?? 'Future';
-                $valB = $b['computed_status'] ?? 'Future';
+                $valA = $a['status'] ?? 'Future';
+                $valB = $b['status'] ?? 'Future';
                 break;
             case 'priority':
                 $valA = (int) ($a['priority'] ?? 0);
@@ -453,18 +606,16 @@ if ($view == 'list') {
         setTimeout(function autoReload() {
             var statsModal = document.getElementById('eventStatsModal');
             var filterForm = document.getElementById('list-filter-form');
-            var searchInput = document.getElementById('filter-search');
             var activeEl = document.activeElement;
             var isEditingFilter = filterForm && activeEl && filterForm.contains(activeEl) && /^(INPUT|SELECT|TEXTAREA)$/.test(activeEl.tagName);
-            var hasUnsavedSearch = searchInput && searchInput.value !== (searchInput.dataset.initialQuery || '');
-            if ((statsModal && statsModal.style.display === 'block') || isEditingFilter || hasUnsavedSearch) {
+            if ((statsModal && statsModal.style.display === 'block') || isEditingFilter) {
                 setTimeout(autoReload, 30000);
                 return;
             }
             window.location.reload();
         }, 60000);
 
-        // Scroll Preservation & List Filter Controls
+        // Scroll Preservation & Non-List Filter Controls
         document.addEventListener("DOMContentLoaded", function () {
             var scrollPos = sessionStorage.getItem('scrollPos');
             if (scrollPos) {
@@ -480,40 +631,17 @@ if ($view == 'list') {
                 });
             });
 
-            var filterForm = document.getElementById('list-filter-form');
-            if (filterForm) {
-                var hidePastCheckbox = document.getElementById('filter-hide-past');
-                var hidePastHidden = document.getElementById('filter-hide-past-hidden');
-                var syncHidePastHidden = function () {
-                    if (hidePastCheckbox && hidePastHidden) {
-                        hidePastHidden.disabled = hidePastCheckbox.checked;
-                    }
-                };
-                var submitFilterForm = function () {
-                    syncHidePastHidden();
-                    sessionStorage.setItem('scrollPos', window.scrollY);
-                    filterForm.submit();
-                };
-
-                filterForm.addEventListener('submit', syncHidePastHidden);
-
-                ['filter-tag', 'filter-type', 'filter-per-page', 'filter-hide-past', 'filter-date'].forEach(function (id) {
-                    var el = document.getElementById(id);
-                    if (el) {
-                        el.addEventListener('change', submitFilterForm);
-                    }
-                });
-
-                var searchInput = document.getElementById('filter-search');
-                if (searchInput) {
-                    searchInput.addEventListener('keydown', function (e) {
-                        if (e.isComposing && e.key === 'Enter') {
-                            e.preventDefault();
-                        }
-                    });
-                    searchInput.addEventListener('search', function () {
-                        if (searchInput.value.trim() === '' && (searchInput.dataset.initialQuery || '') !== '') {
-                            submitFilterForm();
+            // Calendar views (Day/Week/Month) submit server-side on tag/date changes; List view uses list_view_scripts.php
+            if (!document.getElementById('list-events-data')) {
+                var filterForm = document.getElementById('list-filter-form');
+                if (filterForm) {
+                    ['filter-tag', 'filter-date'].forEach(function (id) {
+                        var el = document.getElementById(id);
+                        if (el) {
+                            el.addEventListener('change', function () {
+                                sessionStorage.setItem('scrollPos', window.scrollY);
+                                filterForm.submit();
+                            });
                         }
                     });
                 }
@@ -655,19 +783,21 @@ if ($view == 'list') {
                         </div>
 
                         <div class="filter-field filter-search-field">
-                            <label for="filter-search" class="visually-hidden">Search events</label>
+                            <label for="filter-search">Search</label>
                             <div class="filter-search-group">
-                                <input type="search" id="filter-search" name="q"
-                                    value="<?php echo htmlspecialchars($search_query); ?>"
-                                    data-initial-query="<?php echo htmlspecialchars($search_query); ?>"
-                                    placeholder="Fuzzy search name, tag, or asset..."
-                                    autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"
-                                    enterkeyhint="search">
-                                <button type="submit" class="btn btn-sm">Search</button>
-                                <?php if ($search_query !== ''): ?>
-                                    <a href="<?php echo htmlspecialchars(urlWithParams([], ['q', 'page'])); ?>"
-                                        class="btn btn-sm btn-clear-search">Clear</a>
-                                <?php endif; ?>
+                                <div class="search-input-wrap">
+                                    <input type="search" id="filter-search" name="q"
+                                        value="<?php echo htmlspecialchars($search_query); ?>"
+                                        placeholder="Fuzzy search name, tag, or asset..."
+                                        autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"
+                                        enterkeyhint="search">
+                                    <button type="button" id="filter-search-clear" class="search-clear-btn"
+                                        aria-label="Clear search" title="Clear search"
+                                        <?php if ($search_query === '') echo 'hidden'; ?>>&times;</button>
+                                </div>
+                                <noscript>
+                                    <button type="submit" class="btn btn-sm">Search</button>
+                                </noscript>
                             </div>
                         </div>
                     <?php endif; ?>
@@ -687,7 +817,7 @@ if ($view == 'list') {
                         <i class="bi bi-arrow-down-up"></i> Import / Export
                     </a>
                 <?php endif; ?>
-                <a href="<?php echo htmlspecialchars('create_event.php?' . http_build_query($_GET)); ?>" class="btn btn-secondary">+ New Event</a>
+                <a id="new-event-btn" href="<?php echo htmlspecialchars('create_event.php?' . http_build_query($_GET)); ?>" class="btn btn-secondary">+ New Event</a>
             </div>
         </div>
 
@@ -706,7 +836,7 @@ if ($view == 'list') {
         <!-- Views Content -->
         <?php if ($view == 'list'): ?>
             <div class="list-meta-bar">
-                <span>
+                <span id="list-meta-text">
                     <?php if ($total_items > 0): ?>
                         Showing <?php echo $showing_start; ?>–<?php echo $showing_end; ?> of <?php echo $total_items; ?>
                         <?php echo $hide_past ? 'active ' : ''; ?><?php echo $total_items === 1 ? 'event' : 'events'; ?>
@@ -717,27 +847,29 @@ if ($view == 'list') {
                         matching &ldquo;<?php echo htmlspecialchars($search_query); ?>&rdquo;
                     <?php endif; ?>
                 </span>
-                <?php if ($search_query !== '' && !$has_explicit_sort): ?>
-                    <span class="list-meta-badge">Sorted by best match</span>
-                <?php endif; ?>
+                <span id="list-meta-relevance" class="list-meta-badge" <?php if ($search_query === '' || $has_explicit_sort) echo 'hidden'; ?>>Sorted by best match</span>
             </div>
-            <table>
+            <table id="list-view-table"
+                data-sort-col="<?php echo htmlspecialchars($sort_col); ?>"
+                data-sort-order="<?php echo htmlspecialchars($sort_order); ?>"
+                data-has-explicit-sort="<?php echo $has_explicit_sort ? '1' : '0'; ?>"
+                data-page="<?php echo $page; ?>">
                 <thead>
                     <tr>
-                        <th scope="col"><a href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'status', 'order' => ($sort_col == 'status' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
+                        <th scope="col"><a data-sort-col="status" href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'status', 'order' => ($sort_col == 'status' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
                                 style="color:inherit; text-decoration:none;">Status
                                 <?php if ($sort_col == 'status')
                                     echo $sort_order == 'asc' ? '▲' : '▼'; ?></a></th>
-                        <th scope="col"><a href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'priority', 'order' => ($sort_col == 'priority' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
+                        <th scope="col"><a data-sort-col="priority" href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'priority', 'order' => ($sort_col == 'priority' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
                                 style="color:inherit; text-decoration:none;">Priority
                                 <?php if ($sort_col == 'priority')
                                     echo $sort_order == 'asc' ? '▲' : '▼'; ?></a></th>
-                        <th scope="col"><a href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'name', 'order' => ($sort_col == 'name' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
+                        <th scope="col"><a data-sort-col="name" href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'name', 'order' => ($sort_col == 'name' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
                                 style="color:inherit; text-decoration:none;">Event Name
                                 <?php if ($sort_col == 'name')
                                     echo $sort_order == 'asc' ? '▲' : '▼'; ?></a></th>
                         <th scope="col">Tag</th>
-                        <th scope="col"><a href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'start_time', 'order' => ($sort_col == 'start_time' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
+                        <th scope="col"><a data-sort-col="start_time" href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'start_time', 'order' => ($sort_col == 'start_time' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
                                 style="color:inherit; text-decoration:none;">Start Time
                                 <?php if ($sort_col == 'start_time')
                                     echo $sort_order == 'asc' ? '▲' : '▼'; ?></a></th>
@@ -746,153 +878,66 @@ if ($view == 'list') {
                         <th scope="col">Actions</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody id="list-table-body">
                     <?php if (empty($events)): ?>
                         <tr class="empty-state-row">
                             <td colspan="8">
                                 No <?php echo $hide_past ? 'active ' : ''; ?>events found<?php echo $search_query !== '' ? ' matching &ldquo;' . htmlspecialchars($search_query) . '&rdquo;' : ''; ?>.
                                 <?php if ($hide_past): ?>
                                     <a href="<?php echo htmlspecialchars(urlWithParams(['hide_past' => '0'], ['page'])); ?>"
+                                        data-action="show-past"
                                         style="color:var(--accent-color); margin-left:6px;">Show past events</a>
                                 <?php endif; ?>
                             </td>
                         </tr>
                     <?php endif; ?>
-                    <?php foreach ($events as $ev):
-                        $live_tags = [];
-                        $is_series = isset($ev['type']) && $ev['type'] == 'series';
-                        $is_exception = !empty($ev['is_exception']);
-
-                        if ($is_series) {
-                            $is_ended_series = !empty($ev['end_date']) && ($ev['end_date'] < date('Y-m-d') || $ev['end_date'] < $ev['start_date']);
-                            $status = $is_ended_series ? 'Ended' : 'Recurring';
-                            $status_color = $is_ended_series ? '#555' : 'var(--accent-color)';
-
-                            // Recurrence Pattern
-                            $recur_info = ucfirst($ev['recurrence_type']);
-                            if ($ev['recurrence_type'] == 'weekly' && isset($ev['recurrence_days']) && $ev['recurrence_days'] !== '') {
-                                $days_map = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-                                $days = explode(',', $ev['recurrence_days']);
-                                $day_names = array_filter(array_map(function ($d) use ($days_map) {
-                                    return $days_map[trim($d)] ?? '';
-                                }, $days));
-                                if (!empty($day_names)) {
-                                    $recur_info .= ' (' . implode(', ', $day_names) . ')';
-                                }
-                            }
-                            // Format Time to AM/PM
-                            $time_obj = new DateTime($ev['start_time']); // Local time string
-                            $end_time_obj = clone $time_obj;
-                            $end_time_obj->modify("+{$ev['duration']} seconds");
-
-                            $start_display = $time_obj->format('g:i A') . '<br><small>Starts: ' . htmlspecialchars($ev['start_date']) . '</small>';
-                            if (!empty($ev['end_date'])) {
-                                $start_display .= '<br><small>Ends: ' . htmlspecialchars($ev['end_date']) . '</small>';
-                            }
-                            $end_display = $end_time_obj->format('g:i A') . '<br><small>' . htmlspecialchars($recur_info) . '</small>';
-
-                            $edit_link = "edit_event.php?id=recur_" . $ev['id'] . "_0"; // 0 timestamp for series edit? Or just recur_ID
-                            // Actually edit_event expects recur_{id}_{timestamp} for instances.
-                            // But for editing the SERIES definition, we might need a different way or just pick a dummy timestamp.
-                            // Let's pass a special flag or just handle it in edit_event.
-                            // Wait, edit_event logic I wrote expects `recur_ID_timestamp`.
-                            // If I want to edit the series *definition*, I should probably link to an instance or handle "recur_ID" without timestamp.
-                            // Let's update edit_event to handle "recur_ID" without timestamp later if needed, 
-                            // but for now let's link to the NEXT instance? 
-                            // Or just link to "recur_{id}_0" and handle 0 in edit_event as "Series Edit Mode".
-                            // For now, let's use a dummy timestamp 0.
-                            $edit_link = "edit_event.php?id=recur_" . $ev['id'] . "_0&" . http_build_query($_GET);
-
-                            // Check if this recurring series is currently live
-                            foreach ($live_status as $tag_id => $l_status) {
-                                if ($l_status['type'] == 'event' && isset($l_status['data']['recurring_event_id']) && $l_status['data']['recurring_event_id'] == $ev['id']) {
-                                    $live_tags[] = $l_status['tag_name'];
-                                }
-                            }
-
-
-                        } else {
-                            // One-off / Exception
-                            $start = new DateTime($ev['start_time'], new DateTimeZone('UTC'));
-                            $end = new DateTime($ev['end_time'], new DateTimeZone('UTC'));
-                            $now = new DateTime('now', new DateTimeZone('UTC'));
-                            $is_past_event = ($end < $now);
-
-                            $status = 'Future';
-                            $status_color = '#aaa';
-                            if ($is_past_event) {
-                                $status = 'Past';
-                                $status_color = '#555';
-                            } elseif ($start <= $now && $end > $now) {
-                                $status = 'Live';
-                                $status_color = 'var(--error-color)';
-                            } elseif ($is_exception) {
-                                $status = 'Exception';
-                                $status_color = 'orange';
-                            }
-
-                            $start_local = $start->setTimezone(new DateTimeZone('America/New_York'));
-                            $format = ($start_local->format('Y') != date('Y')) ? 'M j, Y, g:i A' : 'M j, g:i A';
-                            $start_display = $start_local->format($format);
-
-                            $end_local = $end->setTimezone(new DateTimeZone('America/New_York'));
-                            $format = ($end_local->format('Y') != date('Y')) ? 'M j, Y, g:i A' : 'M j, g:i A';
-                            $end_display = $end_local->format($format);
-
-                            $edit_link = "edit_event.php?id=" . $ev['id'] . "&" . http_build_query($_GET);
-                        }
-                        ?>
-                        <?php
-                        $is_default_gap = isset($ev['type']) && $ev['type'] == 'default_gap';
+                    <?php
+                    $status_colors = [
+                        'Recurring' => 'var(--accent-color)',
+                        'Live' => 'var(--error-color)',
+                        'Exception' => 'orange',
+                        'Past' => '#555',
+                        'Ended' => '#555',
+                        'Future' => '#aaa',
+                    ];
+                    $current_query_str = http_build_query($_GET);
+                    foreach ($events as $ev):
+                        $status = $ev['status'];
+                        $status_color = $status_colors[$status] ?? '#aaa';
+                        $edit_link = "edit_event.php?id=" . rawurlencode($ev['edit_id']) . "&" . $current_query_str;
+                        $is_read_only_view = ($status == 'Past' || $status == 'Ended');
+                        $btn_text = $is_read_only_view ? 'View' : 'Edit';
+                        $btn_class = $is_read_only_view ? '' : 'btn-secondary';
                         ?>
                         <tr>
                             <td>
-                                <?php if (!empty($live_tags)): ?>
-                                    <?php foreach ($live_tags as $ltag): ?>
+                                <?php if (!empty($ev['live_tags'])): ?>
+                                    <?php foreach ($ev['live_tags'] as $ltag): ?>
                                         <div class="badge badge-live" style="margin-bottom:2px;">Live:
                                             <?php echo htmlspecialchars($ltag); ?>
                                         </div>
                                     <?php endforeach; ?>
                                 <?php endif; ?>
                                 <span
-                                    style="color:<?php echo $status_color; ?>; font-weight:bold;"><?php echo $status; ?></span>
-                                <?php if (!$is_series && $is_exception && !empty($is_past_event)): ?>
+                                    style="color:<?php echo $status_color; ?>; font-weight:bold;"><?php echo htmlspecialchars($status); ?></span>
+                                <?php if (!$ev['is_series'] && $ev['is_exception'] && $ev['is_past']): ?>
                                     <br><small style="color:orange;">(Exception)</small>
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <?php
-                                $prio_label = 'Normal';
-                                $prio_class = 'p-0';
-                                if ($ev['priority'] == 2) {
-                                    $prio_label = 'High';
-                                    $prio_class = 'p-2';
-                                } elseif ($ev['priority'] == 1) {
-                                    $prio_label = 'Medium';
-                                    $prio_class = 'p-1';
-                                } elseif ($ev['priority'] == -1) {
-                                    $prio_label = 'None';
-                                    $prio_class = 'p-0';
-                                }
-                                ?>
-                                <span class="priority-badge <?php echo $prio_class; ?>"><?php echo $prio_label; ?></span>
+                                <span class="priority-badge <?php echo htmlspecialchars($ev['prio_class']); ?>"><?php echo htmlspecialchars($ev['prio_label']); ?></span>
                             </td>
                             <td>
-                                <?php
-                                $ev_tags_array = getEventTagNames($ev, $pdo, $tag_names_by_id);
-                                $ev_tag_names = implode(', ', $ev_tags_array);
-                                $ev_tags_data = implode(',', $ev_tags_array);
-                                ?>
-                                <?php if ($status == 'Past' && !$is_default_gap && isset($start) && isset($end)): ?>
+                                <?php if ($status == 'Past' && $ev['start_ts'] !== null && $ev['end_ts'] !== null): ?>
                                     <span class="event-name-stats-clickable" title="Click to view listener statistics" style="cursor:pointer; text-decoration:underline; font-weight:600; color:var(--accent-color);"
                                         data-event-id="<?php echo htmlspecialchars($ev['id']); ?>"
                                         data-event-name="<?php echo htmlspecialchars($ev['event_name'], ENT_QUOTES); ?>"
-                                        data-start-ts="<?php echo $start->getTimestamp(); ?>"
-                                        data-end-ts="<?php echo $end->getTimestamp(); ?>"
-                                        data-start-display="<?php echo htmlspecialchars($start_display); ?>"
-                                        data-end-display="<?php echo htmlspecialchars($end_display); ?>"
-                                        data-tags="<?php echo htmlspecialchars($ev_tags_data, ENT_QUOTES); ?>"
-                                        data-tag-names="<?php echo htmlspecialchars($ev_tag_names, ENT_QUOTES); ?>">
+                                        data-start-ts="<?php echo (int) $ev['start_ts']; ?>"
+                                        data-end-ts="<?php echo (int) $ev['end_ts']; ?>"
+                                        data-start-display="<?php echo htmlspecialchars($ev['start_display_plain']); ?>"
+                                        data-end-display="<?php echo htmlspecialchars($ev['end_display_plain']); ?>"
+                                        data-tags="<?php echo htmlspecialchars($ev['tags_csv'], ENT_QUOTES); ?>"
+                                        data-tag-names="<?php echo htmlspecialchars($ev['tag_names'], ENT_QUOTES); ?>">
                                         <?php echo htmlspecialchars($ev['event_name']); ?> <i class="bi bi-graph-up" style="font-size:0.8em;"></i>
                                     </span>
                                 <?php else: ?>
@@ -900,47 +945,24 @@ if ($view == 'list') {
                                 <?php endif; ?>
                                 <?php if (!empty($ev['is_modified'])) echo ' <small style="color:orange;">(Modified)</small>'; ?>
                             </td>
+                            <td><?php echo htmlspecialchars($ev['tag_names']); ?></td>
                             <td>
-                                <?php
-                                // Tags might be pre-fetched in 'tag_names' for series/one-offs by Repository
-                                if (isset($ev['tag_names'])) {
-                                    echo htmlspecialchars($ev['tag_names']);
-                                } elseif (!$is_default_gap) {
-                                    // Fallback query
-                                    $stmt_t = $pdo->prepare("SELECT t.tag_name FROM event_tags et JOIN tags t ON et.tag_id = t.id WHERE et.event_id = ?");
-                                    $stmt_t->execute([$ev['id']]);
-                                    $tag_names = $stmt_t->fetchAll(PDO::FETCH_COLUMN);
-                                    echo htmlspecialchars(implode(', ', $tag_names));
-                                }
-                                ?>
+                                <?php echo htmlspecialchars($ev['start_main']); ?>
+                                <?php foreach ($ev['start_sub_lines'] as $sub): ?>
+                                    <br><small><?php echo htmlspecialchars($sub); ?></small>
+                                <?php endforeach; ?>
                             </td>
-                            <td><?php echo $start_display; ?></td>
-                            <td><?php echo $end_display; ?></td>
-                            <td><?php echo htmlspecialchars($ev['filename_original'] ?? 'N/A'); ?></td>
                             <td>
-                                <?php if ($is_default_gap): ?>
-                                    <?php
-                                    // Link to create event with pre-filled start time
-                                    // $start_local is available from the 'else' block above? 
-                                    // Wait, the 'else' block above (lines 517-547) handles one-offs AND default gaps (since is_series is false).
-                                    // So $start_local is set.
-                                    $add_url = "create_event.php?start_date=" . $start_local->format('Y-m-d') . "&start_time=" . $start_local->format('H:i');
-                                    ?>
-                                    <a href="<?php echo $add_url; ?>" class="btn btn-sm"
-                                        style="background-color: #28a745; color: #fff; border: none;">Add Event</a>
-                                <?php else: ?>
-                                    <?php
-                                    $btn_text = 'Edit';
-                                    $btn_class = 'btn-secondary';
-                                    if ($status == 'Past' || $status == 'Ended') {
-                                        $btn_text = 'View';
-                                        $btn_class = ''; // Default style
-                                    }
-                                    ?>
-                                    <a href="<?php echo htmlspecialchars($edit_link); ?>" class="btn btn-sm <?php echo $btn_class; ?>"
-                                        aria-label="<?php echo htmlspecialchars($btn_text . ' ' . $ev['event_name'], ENT_QUOTES); ?>"
-                                        style="<?php echo ($status == 'Past' || $status == 'Ended') ? 'background:#555; color:#aaa;' : ''; ?>"><?php echo $btn_text; ?></a>
-                                <?php endif; ?>
+                                <?php echo htmlspecialchars($ev['end_main']); ?>
+                                <?php foreach ($ev['end_sub_lines'] as $sub): ?>
+                                    <br><small><?php echo htmlspecialchars($sub); ?></small>
+                                <?php endforeach; ?>
+                            </td>
+                            <td><?php echo htmlspecialchars($ev['filename_original']); ?></td>
+                            <td>
+                                <a href="<?php echo htmlspecialchars($edit_link); ?>" class="btn btn-sm <?php echo $btn_class; ?>"
+                                    aria-label="<?php echo htmlspecialchars($btn_text . ' ' . $ev['event_name'], ENT_QUOTES); ?>"
+                                    style="<?php echo $is_read_only_view ? 'background:#555; color:#aaa;' : ''; ?>"><?php echo $btn_text; ?></a>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -948,10 +970,10 @@ if ($view == 'list') {
             </table>
 
             <!-- Pagination -->
-            <?php if ($total_pages > 1): ?>
-                <nav class="pagination" aria-label="Events pagination">
+            <nav id="list-pagination" class="pagination" aria-label="Events pagination" <?php if ($total_pages <= 1) echo 'hidden'; ?>>
+                <?php if ($total_pages > 1): ?>
                     <?php if ($page > 1): ?>
-                        <a href="<?php echo htmlspecialchars(urlWithParam('page', $page - 1)); ?>" class="page-link">&laquo; Prev</a>
+                        <a href="<?php echo htmlspecialchars(urlWithParam('page', $page - 1)); ?>" data-page="<?php echo $page - 1; ?>" class="page-link">&laquo; Prev</a>
                     <?php else: ?>
                         <span class="page-link disabled" aria-disabled="true">&laquo; Prev</span>
                     <?php endif; ?>
@@ -962,29 +984,32 @@ if ($view == 'list') {
                     $show_last = ($page < $total_pages - $range);
 
                     if ($show_first) {
-                        echo '<a href="' . htmlspecialchars(urlWithParam('page', 1)) . '" class="page-link">1</a>';
+                        echo '<a href="' . htmlspecialchars(urlWithParam('page', 1)) . '" data-page="1" class="page-link">1</a>';
                         echo '<span class="page-link" style="border:none; background:none;">...</span>';
                     }
 
                     for ($i = max(1, $page - $range); $i <= min($total_pages, $page + $range); $i++) {
                         $active = ($page == $i) ? 'active' : '';
                         $aria_current = ($page == $i) ? ' aria-current="page"' : '';
-                        echo '<a href="' . htmlspecialchars(urlWithParam('page', $i)) . '" class="page-link ' . $active . '"' . $aria_current . '>' . $i . '</a>';
+                        echo '<a href="' . htmlspecialchars(urlWithParam('page', $i)) . '" data-page="' . $i . '" class="page-link ' . $active . '"' . $aria_current . '>' . $i . '</a>';
                     }
 
                     if ($show_last) {
                         echo '<span class="page-link" style="border:none; background:none;">...</span>';
-                        echo '<a href="' . htmlspecialchars(urlWithParam('page', $total_pages)) . '" class="page-link">' . $total_pages . '</a>';
+                        echo '<a href="' . htmlspecialchars(urlWithParam('page', $total_pages)) . '" data-page="' . $total_pages . '" class="page-link">' . $total_pages . '</a>';
                     }
                     ?>
 
                     <?php if ($page < $total_pages): ?>
-                        <a href="<?php echo htmlspecialchars(urlWithParam('page', $page + 1)); ?>" class="page-link">Next &raquo;</a>
+                        <a href="<?php echo htmlspecialchars(urlWithParam('page', $page + 1)); ?>" data-page="<?php echo $page + 1; ?>" class="page-link">Next &raquo;</a>
                     <?php else: ?>
                         <span class="page-link disabled" aria-disabled="true">Next &raquo;</span>
                     <?php endif; ?>
-                </nav>
-            <?php endif; ?>
+                <?php endif; ?>
+            </nav>
+
+            <script id="list-events-data" type="application/json"><?php echo str_replace('</', '<\/', json_encode($all_list_items, JSON_UNESCAPED_UNICODE)); ?></script>
+            <?php include 'includes/list_view_scripts.php'; ?>
 
         <?php elseif ($view == 'month'): ?>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
