@@ -563,26 +563,32 @@ if ($view == 'list') {
                         $is_exception = !empty($ev['is_exception']);
 
                         if ($is_series) {
-                            $status = 'Recurring';
-                            $status_color = 'var(--accent-color)';
+                            $is_ended_series = !empty($ev['end_date']) && ($ev['end_date'] < date('Y-m-d') || $ev['end_date'] < $ev['start_date']);
+                            $status = $is_ended_series ? 'Ended' : 'Recurring';
+                            $status_color = $is_ended_series ? '#555' : 'var(--accent-color)';
 
                             // Recurrence Pattern
                             $recur_info = ucfirst($ev['recurrence_type']);
-                            if ($ev['recurrence_type'] == 'weekly' && !empty($ev['recurrence_days'])) {
+                            if ($ev['recurrence_type'] == 'weekly' && isset($ev['recurrence_days']) && $ev['recurrence_days'] !== '') {
                                 $days_map = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
                                 $days = explode(',', $ev['recurrence_days']);
-                                $day_names = array_map(function ($d) use ($days_map) {
-                                    return $days_map[$d];
-                                }, $days);
-                                $recur_info .= ' (' . implode(', ', $day_names) . ')';
+                                $day_names = array_filter(array_map(function ($d) use ($days_map) {
+                                    return $days_map[trim($d)] ?? '';
+                                }, $days));
+                                if (!empty($day_names)) {
+                                    $recur_info .= ' (' . implode(', ', $day_names) . ')';
+                                }
                             }
                             // Format Time to AM/PM
                             $time_obj = new DateTime($ev['start_time']); // Local time string
                             $end_time_obj = clone $time_obj;
                             $end_time_obj->modify("+{$ev['duration']} seconds");
 
-                            $start_display = $time_obj->format('g:i A') . '<br><small>Starts: ' . $ev['start_date'] . '</small>';
-                            $end_display = $end_time_obj->format('g:i A') . '<br><small>' . $recur_info . '</small>';
+                            $start_display = $time_obj->format('g:i A') . '<br><small>Starts: ' . htmlspecialchars($ev['start_date']) . '</small>';
+                            if (!empty($ev['end_date'])) {
+                                $start_display .= '<br><small>Ends: ' . htmlspecialchars($ev['end_date']) . '</small>';
+                            }
+                            $end_display = $end_time_obj->format('g:i A') . '<br><small>' . htmlspecialchars($recur_info) . '</small>';
 
                             $edit_link = "edit_event.php?id=recur_" . $ev['id'] . "_0"; // 0 timestamp for series edit? Or just recur_ID
                             // Actually edit_event expects recur_{id}_{timestamp} for instances.
@@ -723,13 +729,13 @@ if ($view == 'list') {
                                     <?php
                                     $btn_text = 'Edit';
                                     $btn_class = 'btn-secondary';
-                                    if ($status == 'Past') {
+                                    if ($status == 'Past' || $status == 'Ended') {
                                         $btn_text = 'View';
                                         $btn_class = ''; // Default style
                                     }
                                     ?>
                                     <a href="<?php echo $edit_link; ?>" class="btn btn-sm <?php echo $btn_class; ?>"
-                                        style="<?php echo $status == 'Past' ? 'background:#555; color:#aaa;' : ''; ?>"><?php echo $btn_text; ?></a>
+                                        style="<?php echo ($status == 'Past' || $status == 'Ended') ? 'background:#555; color:#aaa;' : ''; ?>"><?php echo $btn_text; ?></a>
                                 <?php endif; ?>
                             </td>
                         </tr>

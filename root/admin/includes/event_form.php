@@ -11,7 +11,7 @@
 ?>
 
 <div class="card">
-    <form action="<?php echo $is_edit ? "edit_event.php?" . $_SERVER['QUERY_STRING'] : "create_event.php"; ?>"
+    <form action="<?php echo $is_edit ? "edit_event.php?" . htmlspecialchars(isset($form_action_query) ? $form_action_query : $_SERVER['QUERY_STRING']) : "create_event.php"; ?>"
         method="POST">
 
         <?php if ($is_edit): ?>
@@ -80,26 +80,27 @@
 
             <div class="form-group" id="recur-days-group" style="display:none;">
                 <label>Repeat On (Weekly)</label>
+                <?php $recur_days_str_arr = array_map('strval', $recur_days); ?>
                 <div style="display:flex; gap:10px; flex-wrap:wrap;">
-                    <label><input type="checkbox" name="recur_days[]" value="0" <?php if (in_array(0, $recur_days))
+                    <label><input type="checkbox" name="recur_days[]" value="0" <?php if (in_array('0', $recur_days_str_arr, true))
                         echo 'checked'; ?> <?php echo (isset($is_read_only) && $is_read_only) ? 'disabled' : ''; ?>>
                         Sun</label>
-                    <label><input type="checkbox" name="recur_days[]" value="1" <?php if (in_array(1, $recur_days))
+                    <label><input type="checkbox" name="recur_days[]" value="1" <?php if (in_array('1', $recur_days_str_arr, true))
                         echo 'checked'; ?> <?php echo (isset($is_read_only) && $is_read_only) ? 'disabled' : ''; ?>>
                         Mon</label>
-                    <label><input type="checkbox" name="recur_days[]" value="2" <?php if (in_array(2, $recur_days))
+                    <label><input type="checkbox" name="recur_days[]" value="2" <?php if (in_array('2', $recur_days_str_arr, true))
                         echo 'checked'; ?> <?php echo (isset($is_read_only) && $is_read_only) ? 'disabled' : ''; ?>>
                         Tue</label>
-                    <label><input type="checkbox" name="recur_days[]" value="3" <?php if (in_array(3, $recur_days))
+                    <label><input type="checkbox" name="recur_days[]" value="3" <?php if (in_array('3', $recur_days_str_arr, true))
                         echo 'checked'; ?> <?php echo (isset($is_read_only) && $is_read_only) ? 'disabled' : ''; ?>>
                         Wed</label>
-                    <label><input type="checkbox" name="recur_days[]" value="4" <?php if (in_array(4, $recur_days))
+                    <label><input type="checkbox" name="recur_days[]" value="4" <?php if (in_array('4', $recur_days_str_arr, true))
                         echo 'checked'; ?> <?php echo (isset($is_read_only) && $is_read_only) ? 'disabled' : ''; ?>>
                         Thu</label>
-                    <label><input type="checkbox" name="recur_days[]" value="5" <?php if (in_array(5, $recur_days))
+                    <label><input type="checkbox" name="recur_days[]" value="5" <?php if (in_array('5', $recur_days_str_arr, true))
                         echo 'checked'; ?> <?php echo (isset($is_read_only) && $is_read_only) ? 'disabled' : ''; ?>>
                         Fri</label>
-                    <label><input type="checkbox" name="recur_days[]" value="6" <?php if (in_array(6, $recur_days))
+                    <label><input type="checkbox" name="recur_days[]" value="6" <?php if (in_array('6', $recur_days_str_arr, true))
                         echo 'checked'; ?> <?php echo (isset($is_read_only) && $is_read_only) ? 'disabled' : ''; ?>>
                         Sat</label>
                 </div>

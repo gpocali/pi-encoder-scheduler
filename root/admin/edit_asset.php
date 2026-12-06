@@ -65,7 +65,7 @@ $stmt_ev = $pdo->prepare("SELECT event_name FROM events WHERE asset_id = ? AND e
 $stmt_ev->execute([$asset_id]);
 $future_events = $stmt_ev->fetchAll(PDO::FETCH_COLUMN);
 
-$stmt_rev = $pdo->prepare("SELECT event_name FROM recurring_events WHERE asset_id = ? AND (end_date IS NULL OR end_date >= CURDATE())");
+$stmt_rev = $pdo->prepare("SELECT event_name FROM recurring_events WHERE asset_id = ? AND (end_date IS NULL OR (end_date >= CURDATE() AND end_date >= start_date))");
 $stmt_rev->execute([$asset_id]);
 $recur_events = $stmt_rev->fetchAll(PDO::FETCH_COLUMN);
 

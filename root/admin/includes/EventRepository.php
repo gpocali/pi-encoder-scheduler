@@ -77,7 +77,7 @@ class EventRepository
     /**
      * Get raw recurring series for List View.
      */
-    public function getRecurringSeries($tagId = null)
+    public function getRecurringSeries($tagId = null, $includeEnded = false)
     {
         $sql = "
             SELECT re.*, a.filename_original, GROUP_CONCAT(t.tag_name SEPARATOR ', ') as tag_names, GROUP_CONCAT(t.id) as tag_ids
@@ -87,10 +87,22 @@ class EventRepository
             LEFT JOIN assets a ON re.asset_id = a.id
         ";
 
+        $where = [];
         $params = [];
+
+        if (!$includeEnded) {
+            $todayLocal = (new DateTime('now', new DateTimeZone('America/New_York')))->format('Y-m-d');
+            $where[] = "(re.end_date IS NULL OR (re.end_date >= ? AND re.end_date >= re.start_date))";
+            $params[] = $todayLocal;
+        }
+
         if ($tagId) {
-            $sql .= " WHERE ret.tag_id = ? ";
+            $where[] = "ret.tag_id = ?";
             $params[] = $tagId;
+        }
+
+        if (!empty($where)) {
+            $sql .= " WHERE " . implode(" AND ", $where) . " ";
         }
 
         $sql .= " GROUP BY re.id ORDER BY re.start_date DESC";
@@ -210,7 +222,7 @@ class EventRepository
             JOIN assets a ON re.asset_id = a.id
             WHERE t.tag_name = ?
               AND re.start_date <= ?
-              AND (re.end_date IS NULL OR re.end_date >= ?)
+              AND (re.end_date IS NULL OR (re.end_date >= ? AND re.end_date >= re.start_date))
         ";
         $stmtRecur = $this->pdo->prepare($sqlRecur);
         $stmtRecur->execute([$tagName, $todayLocal, $yesterdayLocal]);
@@ -351,7 +363,7 @@ class EventRepository
                 LEFT JOIN tags t ON ret.tag_id = t.id
                 LEFT JOIN assets a ON re.asset_id = a.id
                 WHERE re.start_date <= ? 
-                  AND (re.end_date IS NULL OR re.end_date >= ?)
+                  AND (re.end_date IS NULL OR (re.end_date >= ? AND re.end_date >= re.start_date))
             ";
         } else {
             $sql = "
@@ -361,7 +373,7 @@ class EventRepository
                 LEFT JOIN tags t ON ret.tag_id = t.id
                 LEFT JOIN assets a ON re.asset_id = a.id
                 WHERE re.start_date <= ? 
-                  AND (re.end_date IS NULL OR re.end_date >= ?)
+                  AND (re.end_date IS NULL OR (re.end_date >= ? AND re.end_date >= re.start_date))
             ";
         }
 

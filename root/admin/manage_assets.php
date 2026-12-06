@@ -115,7 +115,7 @@ if (!empty($asset_ids)) {
     $sql_recur = "SELECT asset_id, event_name, start_time 
                   FROM recurring_events 
                   WHERE asset_id IN ($in_ids) 
-                  AND (end_date IS NULL OR end_date >= CURDATE())";
+                  AND (end_date IS NULL OR (end_date >= CURDATE() AND end_date >= start_date))";
 
     $stmt_single = $pdo->prepare($sql_single);
     $stmt_single->execute($asset_ids);

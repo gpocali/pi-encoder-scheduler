@@ -6,9 +6,15 @@
     }
 
     function toggleRecurForever() {
-        const forever = document.getElementById('recur_forever').checked;
-        document.getElementById('recur_until').disabled = forever;
-        if (forever) document.getElementById('recur_until').value = '';
+        const foreverCheckbox = document.getElementById('recur_forever');
+        const recurUntil = document.getElementById('recur_until');
+        if (foreverCheckbox.disabled) {
+            recurUntil.disabled = true;
+            return;
+        }
+        const forever = foreverCheckbox.checked;
+        recurUntil.disabled = forever;
+        if (forever) recurUntil.value = '';
     }
 
     // Asset Modal Logic
