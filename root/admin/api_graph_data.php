@@ -4,7 +4,7 @@ require_once 'auth.php';
 
 header('Content-Type: application/json');
 
-$storage_dir = __DIR__ . '/../data';
+$storage_dir = '/etc/scheduler/data';
 $stream = $_GET['s'] ?? 'WRHU';
 $node = $_GET['n'] ?? 'Global';
 $period = $_GET['p'] ?? '-24h';

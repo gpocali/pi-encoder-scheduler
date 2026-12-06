@@ -35,8 +35,8 @@ rc-update add nginx default        2>/dev/null || true
 rc-update add php-fpm84 default    2>/dev/null || true
 rc-update add mariadb default      2>/dev/null || true
 
-mkdir -p "$SCRIPT_DIR/root/data"
-chmod 775 "$SCRIPT_DIR/root/data" 2>/dev/null || true
+mkdir -p /etc/scheduler/data
+chmod 775 /etc/scheduler/data 2>/dev/null || true
 
 if [ -f "$SCRIPT_DIR/etc/init.d/stats" ]; then
     echo " Installing stats poller service..."
@@ -141,8 +141,36 @@ if ! /etc/init.d/php-fpm84 status >/dev/null 2>&1; then
     /etc/init.d/php-fpm84 start 2>/dev/null || true
 fi
 
+STATS_WAS_RUNNING=0
+if [ -x /etc/init.d/stats ] && /etc/init.d/stats status >/dev/null 2>&1; then
+    STATS_WAS_RUNNING=1
+fi
+
+# Migrate existing stats/RRD data from legacy repo-local directory if present
+if [ -d "$SCRIPT_DIR/root/data" ]; then
+    if [ "$STATS_WAS_RUNNING" -eq 1 ]; then
+        /etc/init.d/stats stop 2>/dev/null || true
+        STATS_WAS_RUNNING=0
+    fi
+    migrated=0
+    for f in "$SCRIPT_DIR/root/data"/*; do
+        [ -e "$f" ] || continue
+        base=$(basename "$f")
+        if [ ! -e "/etc/scheduler/data/$base" ]; then
+            mv "$f" "/etc/scheduler/data/$base"
+            migrated=1
+        fi
+    done
+    if [ "$migrated" -eq 1 ]; then
+        echo " Migrated existing stats data from $SCRIPT_DIR/root/data to /etc/scheduler/data"
+    fi
+    rmdir "$SCRIPT_DIR/root/data" 2>/dev/null || true
+fi
+
 if [ -x /etc/init.d/stats ]; then
-    if ! /etc/init.d/stats status >/dev/null 2>&1; then
+    if [ "$STATS_WAS_RUNNING" -eq 1 ]; then
+        /etc/init.d/stats restart 2>/dev/null || true
+    else
         /etc/init.d/stats start 2>/dev/null || true
     fi
 fi
@@ -207,6 +235,7 @@ echo "   - Nginx: /etc/nginx/http.d/default.conf"
 echo "   - PHP-FPM: php84-fpm"
 echo "   - MariaDB: /var/lib/mysql"
 echo "   - Stats Poller: /etc/init.d/stats"
+echo "   - Stats Data: /etc/scheduler/data"
 echo "   - Certbot: ${DOMAIN:-not configured}"
 echo ""
 echo " Next steps:"

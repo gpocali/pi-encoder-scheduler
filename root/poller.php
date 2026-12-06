@@ -3,7 +3,7 @@
 // Run in background: php poller.php &
 
 // 1. CONFIGURATION
-$storage_dir = __DIR__ . '/data';
+$storage_dir = '/etc/scheduler/data';
 $json_file = $storage_dir . '/live_stats.json';
 $ssh_user = 'root'; // The user allowed via Tailscale ACLs
 
@@ -34,7 +34,7 @@ $nodes = [
 
 // 2. SETUP STORAGE
 if (!is_dir($storage_dir))
-    mkdir($storage_dir, 0777, true);
+    mkdir($storage_dir, 0775, true);
 
 // 3. RRD DEFINITIONS
 

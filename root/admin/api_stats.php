@@ -4,7 +4,7 @@ require_once 'auth.php';
 
 header('Content-Type: application/json');
 
-$storage_dir = __DIR__ . '/../data';
+$storage_dir = '/etc/scheduler/data';
 $file = $storage_dir . '/live_stats.json';
 
 // Discover available streams from historical RRD files

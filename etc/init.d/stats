@@ -63,8 +63,9 @@ start_pre() {
             return 1
         fi
     fi
+    mkdir -p /etc/scheduler
     checkpath --directory --owner "$command_user:$command_user" --mode 0775 \
-        "/run/$RC_SVCNAME" "/var/log/$RC_SVCNAME"
+        "/run/$RC_SVCNAME" "/var/log/$RC_SVCNAME" "/etc/scheduler/data"
 }
 
 start() {
