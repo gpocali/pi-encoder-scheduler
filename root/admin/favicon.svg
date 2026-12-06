@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#222228"/>
+      <stop offset="100%" stop-color="#121216"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)" stroke="#33333d" stroke-width="2"/>
+  <!-- Outer radio waves (accent-color) -->
+  <path d="M 17.76 11.25 A 20.5 20.5 0 0 0 17.76 40.75" fill="none" stroke="#bb86fc" stroke-width="4.6" stroke-linecap="round"/>
+  <path d="M 46.24 11.25 A 20.5 20.5 0 0 1 46.24 40.75" fill="none" stroke="#bb86fc" stroke-width="4.6" stroke-linecap="round"/>
+  <!-- Inner radio waves (secondary-color) -->
+  <path d="M 22.71 17.64 A 12.5 12.5 0 0 0 22.71 34.36" fill="none" stroke="#03dac6" stroke-width="4.6" stroke-linecap="round"/>
+  <path d="M 41.29 17.64 A 12.5 12.5 0 0 1 41.29 34.36" fill="none" stroke="#03dac6" stroke-width="4.6" stroke-linecap="round"/>
+  <!-- Broadcast tower mast (text-color) -->
+  <path d="M 25 53 L 32 35.5 L 39 53" fill="none" stroke="#e0e0e0" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="27.6" y1="46.5" x2="36.4" y2="46.5" stroke="#e0e0e0" stroke-width="3.6" stroke-linecap="round"/>
+  <!-- Live broadcast core dot (error-color) -->
+  <circle cx="32" cy="26" r="5.5" fill="#cf6679"/>
+</svg>

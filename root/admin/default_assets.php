@@ -61,6 +61,7 @@ try {
 <head>
     <meta charset="UTF-8">
     <title>Manage Default Assets - WRHU Encoder Scheduler</title>
+    <?php include 'includes/favicon.php'; ?>
     <link rel="stylesheet" href="style.css">
     <script>
         let assets = <?php echo json_encode($assets); ?>;

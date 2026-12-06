@@ -131,6 +131,7 @@ $all_tags = $stmt_all_tags->fetchAll(PDO::FETCH_ASSOC);
 <head>
     <meta charset="UTF-8">
     <title>Edit Asset - WRHU Encoder Scheduler</title>
+    <?php include 'includes/favicon.php'; ?>
     <link rel="stylesheet" href="style.css">
 </head>
 

@@ -53,6 +53,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Login</title>
+    <?php include 'includes/favicon.php'; ?>
     <style>
         body { font-family: sans-serif; display: grid; place-items: center; min-height: 100vh; background: #f4f4f4; }
         .login-container { width: 320px; padding: 2em; background: #fff; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }

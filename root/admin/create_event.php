@@ -307,6 +307,7 @@ $event_id = 0;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Create Event - WRHU Encoder Scheduler</title>
+    <?php include 'includes/favicon.php'; ?>
     <link rel="stylesheet" href="style.css">
     <?php include 'includes/event_form_scripts.php'; ?>
 </head>

@@ -100,6 +100,7 @@ $tags = $pdo->query("SELECT * FROM tags ORDER BY tag_name")->fetchAll(PDO::FETCH
 <head>
     <meta charset="UTF-8">
     <title>Manage Users - WRHU Encoder Scheduler</title>
+    <?php include 'includes/favicon.php'; ?>
     <link rel="stylesheet" href="style.css">
     <script>
         function generatePassword() {

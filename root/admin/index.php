@@ -599,6 +599,7 @@ if ($view == 'list') {
 <head>
     <meta charset="UTF-8">
     <title>Dashboard - WRHU Encoder Scheduler</title>
+    <?php include 'includes/favicon.php'; ?>
     <link rel="stylesheet" href="style.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script>

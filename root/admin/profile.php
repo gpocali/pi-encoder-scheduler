@@ -63,6 +63,7 @@ $qr_img_url = "https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=" .
 <head>
     <meta charset="UTF-8">
     <title>My Profile - WRHU</title>
+    <?php include 'includes/favicon.php'; ?>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>

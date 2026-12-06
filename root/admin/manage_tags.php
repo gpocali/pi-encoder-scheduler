@@ -84,6 +84,7 @@ try {
 <head>
     <meta charset="UTF-8">
     <title>Manage Tags - WRHU Encoder Scheduler</title>
+    <?php include 'includes/favicon.php'; ?>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>

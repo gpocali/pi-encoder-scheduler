@@ -309,6 +309,7 @@ $selected_end = !empty($_POST['export_end']) ? $_POST['export_end'] : $default_e
 <head>
     <meta charset="UTF-8">
     <title>Import / Export Events - WRHU Encoder Scheduler</title>
+    <?php include 'includes/favicon.php'; ?>
     <link rel="stylesheet" href="style.css">
     <script>
         function toggleExportMode(mode) {
