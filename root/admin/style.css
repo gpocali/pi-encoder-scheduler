@@ -482,19 +482,36 @@ footer {
     border-radius: 4px;
 }
 
+nav.pagination,
 .pagination {
     margin-top: 1em;
     display: flex;
+    flex-wrap: wrap;
     gap: 5px;
     justify-content: center;
+    align-items: center;
+    height: auto;
+    background: transparent;
+    border-bottom: none;
+    padding: 0;
+}
+
+.pagination[hidden] {
+    display: none;
 }
 
 .page-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 32px;
     padding: 5px 10px;
     background: #2c2c2c;
     color: #fff;
     text-decoration: none;
     border-radius: 4px;
+    line-height: 1;
+    box-sizing: border-box;
 }
 
 .page-link.active {
