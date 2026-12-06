@@ -1,4 +1,5 @@
 :root {
+    color-scheme: dark;
     --bg-color: #121212;
     --card-bg: #1e1e1e;
     --text-color: #e0e0e0;
@@ -665,4 +666,200 @@ footer {
 .cal-event.status-past,
 .day-event.status-past {
     border-left-color: #555 !important;
+}
+
+/* Visually Hidden Utility */
+.visually-hidden:where(:not(:focus-within, :active)) {
+    position: absolute !important;
+    clip-path: inset(50%) !important;
+    overflow: hidden !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    white-space: nowrap !important;
+}
+
+/* List View Controls & Filter Bar */
+.controls {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    margin-bottom: 1em;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.controls search {
+    flex: 1 1 auto;
+}
+
+.filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+}
+
+.filter-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.filter-field > label {
+    display: block;
+    margin-bottom: 0;
+    font-size: 0.78em;
+    color: #aaa;
+    font-weight: 600;
+}
+
+.filters select,
+.filters input[type="date"],
+.filters input[type="search"] {
+    width: auto;
+    padding: 0.5em 0.75em;
+    min-height: 38px;
+    font-size: 0.95em;
+    box-sizing: border-box;
+}
+
+.filter-search-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.filters input[type="search"] {
+    min-width: 240px;
+}
+
+.btn-clear-search {
+    background: #2c2c2c;
+    color: #e0e0e0;
+    border: 1px solid var(--border-color);
+}
+
+.filter-checkbox-field {
+    justify-content: flex-end;
+}
+
+.filter-checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 38px;
+    padding: 0 10px;
+    margin-bottom: 0;
+    background: #2c2c2c;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-color);
+    font-weight: normal;
+    cursor: pointer;
+    user-select: none;
+    box-sizing: border-box;
+}
+
+.filter-checkbox-label input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--accent-color);
+    cursor: pointer;
+}
+
+@supports not (accent-color: #bb86fc) {
+    .filter-checkbox-label {
+        position: relative;
+        padding-left: 34px;
+    }
+
+    .filter-checkbox-label input[type="checkbox"] {
+        position: absolute;
+        clip-path: inset(50%);
+        overflow: hidden;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        border: 0;
+        white-space: nowrap;
+    }
+
+    .filter-checkbox-label input[type="checkbox"] + span::before {
+        content: "";
+        position: absolute;
+        left: 10px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 16px;
+        height: 16px;
+        border: 2px solid #767676;
+        background: #1e1e1e;
+        border-radius: 3px;
+        box-sizing: border-box;
+    }
+
+    .filter-checkbox-label input[type="checkbox"]:checked + span::before {
+        background-color: var(--accent-color);
+        border-color: var(--accent-color);
+    }
+
+    .filter-checkbox-label input[type="checkbox"]:checked + span::after {
+        content: "✓";
+        position: absolute;
+        left: 13px;
+        top: 50%;
+        transform: translateY(-50%);
+        color: #000;
+        font-weight: bold;
+        font-size: 0.8em;
+        line-height: 1;
+    }
+
+    .filter-checkbox-label input[type="checkbox"]:focus-visible + span::before {
+        outline: 2px solid var(--accent-color);
+        outline-offset: 2px;
+    }
+}
+
+.filters :is(input, select, button, a):focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
+}
+
+.list-meta-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0.5em 0 0.25em;
+    font-size: 0.9em;
+    color: #aaa;
+}
+
+.list-meta-badge {
+    background: #2c2c2c;
+    color: var(--secondary-color);
+    border: 1px solid var(--border-color);
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 0.85em;
+}
+
+.empty-state-row td {
+    text-align: center;
+    padding: 2em 1em;
+    color: #999;
+}
+
+.pagination .page-link.disabled {
+    opacity: 0.45;
+    cursor: default;
+    pointer-events: none;
 }

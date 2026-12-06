@@ -80,7 +80,7 @@ class EventRepository
     public function getRecurringSeries($tagId = null, $includeEnded = false)
     {
         $sql = "
-            SELECT re.*, a.filename_original, GROUP_CONCAT(t.tag_name SEPARATOR ', ') as tag_names, GROUP_CONCAT(t.id) as tag_ids
+            SELECT re.*, a.filename_original, GROUP_CONCAT(DISTINCT t.tag_name ORDER BY t.tag_name SEPARATOR ', ') as tag_names, GROUP_CONCAT(DISTINCT t.id) as tag_ids
             FROM recurring_events re
             LEFT JOIN recurring_event_tags ret ON re.id = ret.recurring_event_id
             LEFT JOIN tags t ON ret.tag_id = t.id
@@ -97,7 +97,7 @@ class EventRepository
         }
 
         if ($tagId) {
-            $where[] = "ret.tag_id = ?";
+            $where[] = "EXISTS (SELECT 1 FROM recurring_event_tags retf WHERE retf.recurring_event_id = re.id AND retf.tag_id = ?)";
             $params[] = $tagId;
         }
 
@@ -173,11 +173,73 @@ class EventRepository
             $oneOffSegments = ScheduleLogic::deduplicateSegments(array_values($oneOffSegments));
         }
 
+        $oneOffSegments = array_values($oneOffSegments);
+
+        // Batch-fetch aggregated tag_names for all numeric event IDs so fuzzy search & table rendering avoid N+1 queries
+        $eventIds = [];
+        foreach ($oneOffSegments as $ev) {
+            if (isset($ev['id']) && is_numeric($ev['id'])) {
+                $eventIds[(int) $ev['id']] = true;
+            }
+        }
+        $tagMap = [];
+        if (!empty($eventIds)) {
+            $idList = array_keys($eventIds);
+            $placeholders = implode(',', array_fill(0, count($idList), '?'));
+            $stmtTags = $this->pdo->prepare("
+                SELECT et.event_id, GROUP_CONCAT(DISTINCT t.tag_name ORDER BY t.tag_name SEPARATOR ', ') as tag_names
+                FROM event_tags et
+                JOIN tags t ON et.tag_id = t.id
+                WHERE et.event_id IN ($placeholders)
+                GROUP BY et.event_id
+            ");
+            $stmtTags->execute($idList);
+            $tagMap = $stmtTags->fetchAll(PDO::FETCH_KEY_PAIR);
+        }
+
+        foreach ($oneOffSegments as &$ev) {
+            if (!empty($ev['is_modified']) && !empty($ev['tag_name'])) {
+                $ev['tag_names'] = $ev['tag_name'];
+            } else {
+                $evId = isset($ev['id']) ? (int) $ev['id'] : 0;
+                $ev['tag_names'] = $tagMap[$evId] ?? ($ev['tag_name'] ?? '');
+            }
+        }
+        unset($ev);
+
         usort($oneOffSegments, function ($a, $b) {
             return strcmp($a['start_time'], $b['start_time']);
         });
 
-        return array_values($oneOffSegments);
+        return $oneOffSegments;
+    }
+
+    /**
+     * Get past one-off events (and past exceptions) for List View when showing past events.
+     */
+    public function getPastOneOffEvents($tagId = null)
+    {
+        $now = gmdate('Y-m-d H:i:s');
+        $sql = "
+            SELECT e.*, 'none' as recurrence_type, a.filename_original, GROUP_CONCAT(DISTINCT t.tag_name ORDER BY t.tag_name SEPARATOR ', ') as tag_names, GROUP_CONCAT(DISTINCT t.id) as tag_ids
+            FROM events e
+            LEFT JOIN event_tags et ON e.id = et.event_id
+            LEFT JOIN tags t ON et.tag_id = t.id
+            LEFT JOIN assets a ON e.asset_id = a.id
+            WHERE e.end_time < ?
+        ";
+        $params = [$now];
+
+        if ($tagId) {
+            $sql .= " AND EXISTS (SELECT 1 FROM event_tags etf WHERE etf.event_id = e.id AND etf.tag_id = ?) ";
+            $params[] = $tagId;
+        }
+
+        $sql .= " GROUP BY e.id ORDER BY e.start_time DESC";
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
     /**

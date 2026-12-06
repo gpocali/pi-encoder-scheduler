@@ -26,6 +26,11 @@
             <input type="hidden" name="dashboard_hide_past"
                 value="<?php echo htmlspecialchars($dashboard_state['hide_past']); ?>">
             <input type="hidden" name="dashboard_type" value="<?php echo htmlspecialchars($dashboard_state['type']); ?>">
+            <input type="hidden" name="dashboard_per_page"
+                value="<?php echo htmlspecialchars($dashboard_state['per_page']); ?>">
+            <input type="hidden" name="dashboard_q" value="<?php echo htmlspecialchars($dashboard_state['q']); ?>">
+            <input type="hidden" name="dashboard_sort" value="<?php echo htmlspecialchars($dashboard_state['sort']); ?>">
+            <input type="hidden" name="dashboard_order" value="<?php echo htmlspecialchars($dashboard_state['order']); ?>">
         <?php endif; ?>
 
         <div class="form-group">

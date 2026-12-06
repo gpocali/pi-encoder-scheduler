@@ -61,7 +61,11 @@ $dashboard_state = [
     'page' => $_GET['page'] ?? 1,
     'tag_id' => $_GET['tag_id'] ?? '',
     'type' => $_GET['type'] ?? '',
-    'hide_past' => $_GET['hide_past'] ?? ''
+    'hide_past' => $_GET['hide_past'] ?? '',
+    'per_page' => $_GET['per_page'] ?? '',
+    'q' => $_GET['q'] ?? '',
+    'sort' => $_GET['sort'] ?? '',
+    'order' => $_GET['order'] ?? ''
 ];
 if (isset($_GET['duplicate_id'])) {
     $stmt_dup = $pdo->prepare("SELECT * FROM events WHERE id = ?");
@@ -243,7 +247,11 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 'page' => $_POST['dashboard_page'] ?? 1,
                 'tag_id' => $_POST['dashboard_tag_id'] ?? '',
                 'type' => $_POST['dashboard_type'] ?? '',
-                'hide_past' => $_POST['dashboard_hide_past'] ?? ''
+                'hide_past' => $_POST['dashboard_hide_past'] ?? '',
+                'per_page' => $_POST['dashboard_per_page'] ?? '',
+                'q' => $_POST['dashboard_q'] ?? '',
+                'sort' => $_POST['dashboard_sort'] ?? '',
+                'order' => $_POST['dashboard_order'] ?? ''
             ];
             // Filter out empty
             $redirect_params = array_filter($redirect_params, fn($v) => $v !== '');

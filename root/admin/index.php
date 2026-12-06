@@ -3,14 +3,29 @@ require_once 'auth.php';
 require_once '../db_connect.php';
 require_once 'ScheduleLogic.php';
 require_once 'includes/EventRepository.php';
+require_once 'includes/FuzzyMatcher.php';
 date_default_timezone_set('America/New_York');
 
 // Helper to get current URL with modified params
-function urlWithParam($key, $val)
+function urlWithParams(array $overrides = [], array $removeKeys = [])
 {
     $params = $_GET;
-    $params[$key] = $val;
+    foreach ($removeKeys as $rk) {
+        unset($params[$rk]);
+    }
+    foreach ($overrides as $k => $v) {
+        if ($v === null) {
+            unset($params[$k]);
+        } else {
+            $params[$k] = $v;
+        }
+    }
     return '?' . http_build_query($params);
+}
+
+function urlWithParam($key, $val)
+{
+    return urlWithParams([$key => $val]);
 }
 
 $user_id = $_SESSION['user_id'];
@@ -194,31 +209,52 @@ $view = $_GET['view'] ?? 'list';
 $filter_tag = isset($_GET['tag_id']) && $_GET['tag_id'] !== '' ? (int) $_GET['tag_id'] : null;
 $filter_date = $_GET['date'] ?? date('Y-m-d');
 $filter_type = $_GET['type'] ?? 'all';
-$sort_col = $_GET['sort'] ?? 'start_time';
-$sort_order = $_GET['order'] ?? 'asc';
-$page = isset($_GET['page']) ? (int) $_GET['page'] : 1;
-$per_page = 20;
+$hide_past = !isset($_GET['hide_past']) || $_GET['hide_past'] !== '0';
+$allowed_per_page = [10, 20, 50, 100, 250];
+$per_page = isset($_GET['per_page']) ? (int) $_GET['per_page'] : 20;
+if (!in_array($per_page, $allowed_per_page, true)) {
+    $per_page = 20;
+}
+$search_query = trim((string) ($_GET['q'] ?? ''));
+$valid_sort_cols = ['status', 'priority', 'name', 'start_time'];
+$has_explicit_sort = isset($_GET['sort']) && in_array($_GET['sort'], $valid_sort_cols, true);
+$sort_col = $has_explicit_sort ? $_GET['sort'] : 'start_time';
+$sort_order = (isset($_GET['order']) && $_GET['order'] === 'desc') ? 'desc' : 'asc';
+$page = isset($_GET['page']) ? max(1, (int) $_GET['page']) : 1;
 
 // $repo is already initialized
 $events = [];
 $total_pages = 1;
+$total_items = 0;
+$showing_start = 0;
+$showing_end = 0;
 
 if ($view == 'list') {
     // Consolidated List View
-    // 1. Get Recurring Series
-    $series = $repo->getRecurringSeries($filter_tag);
+    // 1. Get Recurring Series (include ended series only when hide_past is disabled)
+    $series = $repo->getRecurringSeries($filter_tag, !$hide_past);
 
-    // 2. Get Future One-Offs (and Exceptions)
+    // 2. Get One-Offs (and Exceptions)
     $oneOffs = $repo->getFutureEvents($filter_tag);
+    if (!$hide_past) {
+        $oneOffs = array_merge($oneOffs, $repo->getPastOneOffEvents($filter_tag));
+    }
 
     // Merge and Filter
     $combined = [];
+    $today_local = date('Y-m-d');
+    $now_utc = new DateTime('now', new DateTimeZone('UTC'));
+    $tz_utc = new DateTimeZone('UTC');
+    $tz_ny = new DateTimeZone('America/New_York');
 
     // Process Series
     if ($filter_type == 'all' || $filter_type == 'recurring') {
         foreach ($series as $s) {
             $s['type'] = 'series';
             $s['sort_time'] = $s['start_date'] . ' ' . $s['start_time'];
+            $is_ended_series = !empty($s['end_date']) && ($s['end_date'] < $today_local || $s['end_date'] < $s['start_date']);
+            $s['is_ended_series'] = $is_ended_series;
+            $s['computed_status'] = $is_ended_series ? 'Ended' : 'Recurring';
             $combined[] = $s;
         }
     }
@@ -227,27 +263,62 @@ if ($view == 'list') {
     if ($filter_type == 'all' || $filter_type == 'one_off') {
         foreach ($oneOffs as $e) {
             $e['type'] = 'event';
-            $dt = new DateTime($e['start_time'], new DateTimeZone('UTC'));
-            $dt->setTimezone(new DateTimeZone('America/New_York'));
-            $e['sort_time'] = $dt->format('Y-m-d H:i:s');
+            $dt_start = new DateTime($e['start_time'], $tz_utc);
+            $dt_end = new DateTime($e['end_time'], $tz_utc);
+            $dt_local = clone $dt_start;
+            $dt_local->setTimezone($tz_ny);
+            $e['sort_time'] = $dt_local->format('Y-m-d H:i:s');
+
+            $is_past = ($dt_end < $now_utc);
+            $e['is_past'] = $is_past;
+            if ($is_past) {
+                $e['computed_status'] = 'Past';
+            } elseif ($dt_start <= $now_utc && $dt_end > $now_utc) {
+                $e['computed_status'] = 'Live';
+            } elseif (!empty($e['is_exception'])) {
+                $e['computed_status'] = 'Exception';
+            } else {
+                $e['computed_status'] = 'Future';
+            }
             $combined[] = $e;
         }
     }
 
+    // Fuzzy search filtering
+    if ($search_query !== '') {
+        $filtered = [];
+        foreach ($combined as $item) {
+            $score = FuzzyMatcher::scoreEvent($search_query, $item);
+            if ($score > 0.0) {
+                $item['search_score'] = $score;
+                $filtered[] = $item;
+            }
+        }
+        $combined = $filtered;
+    }
+
     // Sort
-    usort($combined, function ($a, $b) use ($sort_col, $sort_order) {
+    $use_relevance_sort = ($search_query !== '' && !$has_explicit_sort);
+    usort($combined, function ($a, $b) use ($sort_col, $sort_order, $use_relevance_sort, $search_query) {
+        if ($use_relevance_sort) {
+            $scoreDiff = ($b['search_score'] ?? 0.0) <=> ($a['search_score'] ?? 0.0);
+            if ($scoreDiff !== 0) {
+                return $scoreDiff;
+            }
+            return strcmp($a['sort_time'], $b['sort_time']);
+        }
+
         $valA = '';
         $valB = '';
 
         switch ($sort_col) {
             case 'status':
-                // Determine status string for sorting
-                $valA = isset($a['type']) && $a['type'] == 'series' ? 'Recurring' : 'Future'; // Simplified
-                $valB = isset($b['type']) && $b['type'] == 'series' ? 'Recurring' : 'Future';
+                $valA = $a['computed_status'] ?? 'Future';
+                $valB = $b['computed_status'] ?? 'Future';
                 break;
             case 'priority':
-                $valA = $a['priority'];
-                $valB = $b['priority'];
+                $valA = (int) ($a['priority'] ?? 0);
+                $valB = (int) ($b['priority'] ?? 0);
                 break;
             case 'name':
                 $valA = strtolower($a['event_name']);
@@ -260,8 +331,12 @@ if ($view == 'list') {
                 break;
         }
 
-        if ($valA == $valB)
+        if ($valA == $valB) {
+            if ($search_query !== '') {
+                return ($b['search_score'] ?? 0.0) <=> ($a['search_score'] ?? 0.0);
+            }
             return 0;
+        }
 
         // Numeric comparison for priority
         if ($sort_col == 'priority') {
@@ -274,9 +349,12 @@ if ($view == 'list') {
 
     // Pagination (PHP side)
     $total_items = count($combined);
-    $total_pages = ceil($total_items / $per_page);
+    $total_pages = max(1, (int) ceil($total_items / $per_page));
+    $page = max(1, min($page, $total_pages));
     $offset = ($page - 1) * $per_page;
     $events = array_slice($combined, $offset, $per_page);
+    $showing_start = $total_items > 0 ? $offset + 1 : 0;
+    $showing_end = min($offset + $per_page, $total_items);
 
 } elseif ($view == 'month') {
     // ... (rest of month view logic remains same, just need to close the if block correctly later)
@@ -371,17 +449,22 @@ if ($view == 'list') {
     <link rel="stylesheet" href="style.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script>
-        // Auto-refresh every 60 seconds to update Live Monitor (paused when viewing stats modal)
+        // Auto-refresh every 60 seconds to update Live Monitor (paused when viewing stats modal or editing search/filters)
         setTimeout(function autoReload() {
             var statsModal = document.getElementById('eventStatsModal');
-            if (statsModal && statsModal.style.display === 'block') {
+            var filterForm = document.getElementById('list-filter-form');
+            var searchInput = document.getElementById('filter-search');
+            var activeEl = document.activeElement;
+            var isEditingFilter = filterForm && activeEl && filterForm.contains(activeEl) && /^(INPUT|SELECT|TEXTAREA)$/.test(activeEl.tagName);
+            var hasUnsavedSearch = searchInput && searchInput.value !== (searchInput.dataset.initialQuery || '');
+            if ((statsModal && statsModal.style.display === 'block') || isEditingFilter || hasUnsavedSearch) {
                 setTimeout(autoReload, 30000);
                 return;
             }
             window.location.reload();
         }, 60000);
 
-        // Scroll Preservation
+        // Scroll Preservation & List Filter Controls
         document.addEventListener("DOMContentLoaded", function () {
             var scrollPos = sessionStorage.getItem('scrollPos');
             if (scrollPos) {
@@ -396,6 +479,45 @@ if ($view == 'list') {
                     sessionStorage.setItem('scrollPos', window.scrollY);
                 });
             });
+
+            var filterForm = document.getElementById('list-filter-form');
+            if (filterForm) {
+                var hidePastCheckbox = document.getElementById('filter-hide-past');
+                var hidePastHidden = document.getElementById('filter-hide-past-hidden');
+                var syncHidePastHidden = function () {
+                    if (hidePastCheckbox && hidePastHidden) {
+                        hidePastHidden.disabled = hidePastCheckbox.checked;
+                    }
+                };
+                var submitFilterForm = function () {
+                    syncHidePastHidden();
+                    sessionStorage.setItem('scrollPos', window.scrollY);
+                    filterForm.submit();
+                };
+
+                filterForm.addEventListener('submit', syncHidePastHidden);
+
+                ['filter-tag', 'filter-type', 'filter-per-page', 'filter-hide-past', 'filter-date'].forEach(function (id) {
+                    var el = document.getElementById(id);
+                    if (el) {
+                        el.addEventListener('change', submitFilterForm);
+                    }
+                });
+
+                var searchInput = document.getElementById('filter-search');
+                if (searchInput) {
+                    searchInput.addEventListener('keydown', function (e) {
+                        if (e.isComposing && e.key === 'Enter') {
+                            e.preventDefault();
+                        }
+                    });
+                    searchInput.addEventListener('search', function () {
+                        if (searchInput.value.trim() === '' && (searchInput.dataset.initialQuery || '') !== '') {
+                            submitFilterForm();
+                        }
+                    });
+                }
+            }
         });
     </script>
 </head>
@@ -475,36 +597,89 @@ if ($view == 'list') {
         </div>
 
         <!-- Scheduler Controls -->
-        <div class="controls"
-            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1em; flex-wrap: wrap; gap: 10px;">
-            <form class="filters" method="GET" style="display: flex; gap: 10px; align-items: center;">
-                <input type="hidden" name="view" value="<?php echo $view; ?>">
-                <select name="tag_id" onchange="this.form.submit()">
-                    <option value="">All Tags</option>
-                    <?php foreach ($tags as $t): ?>
-                        <option value="<?php echo $t['id']; ?>" <?php if ($filter_tag == $t['id'])
-                               echo 'selected'; ?>>
-                            <?php echo htmlspecialchars($t['tag_name']); ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
+        <div class="controls">
+            <search aria-label="Filter events">
+                <form id="list-filter-form" class="filters" method="GET" action="index.php">
+                    <input type="hidden" name="view" value="<?php echo htmlspecialchars($view); ?>">
+                    <?php if ($view == 'list' && $has_explicit_sort): ?>
+                        <input type="hidden" name="sort" value="<?php echo htmlspecialchars($sort_col); ?>">
+                        <input type="hidden" name="order" value="<?php echo htmlspecialchars($sort_order); ?>">
+                    <?php endif; ?>
 
-                <?php if ($view == 'list'): ?>
-                    <select name="type" onchange="this.form.submit()">
-                        <option value="all" <?php if ($filter_type == 'all')
-                            echo 'selected'; ?>>All Types</option>
-                        <option value="recurring" <?php if ($filter_type == 'recurring')
-                            echo 'selected'; ?>>Recurring Only
-                        </option>
-                        <option value="one_off" <?php if ($filter_type == 'one_off')
-                            echo 'selected'; ?>>One-off Only</option>
-                    </select>
-                <?php endif; ?>
+                    <div class="filter-field">
+                        <label for="filter-tag">Tag</label>
+                        <select id="filter-tag" name="tag_id">
+                            <option value="">All Tags</option>
+                            <?php foreach ($tags as $t): ?>
+                                <option value="<?php echo $t['id']; ?>" <?php if ($filter_tag == $t['id'])
+                                       echo 'selected'; ?>>
+                                    <?php echo htmlspecialchars($t['tag_name']); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
 
-                <?php if ($view != 'list'): ?>
-                    <input type="date" name="date" value="<?php echo $filter_date; ?>" onchange="this.form.submit()">
-                <?php endif; ?>
-            </form>
+                    <?php if ($view == 'list'): ?>
+                        <div class="filter-field">
+                            <label for="filter-type">Type</label>
+                            <select id="filter-type" name="type">
+                                <option value="all" <?php if ($filter_type == 'all')
+                                    echo 'selected'; ?>>All Types</option>
+                                <option value="recurring" <?php if ($filter_type == 'recurring')
+                                    echo 'selected'; ?>>Recurring Only
+                                </option>
+                                <option value="one_off" <?php if ($filter_type == 'one_off')
+                                    echo 'selected'; ?>>One-off Only</option>
+                            </select>
+                        </div>
+
+                        <div class="filter-field">
+                            <label for="filter-per-page">Per page</label>
+                            <select id="filter-per-page" name="per_page">
+                                <?php foreach ($allowed_per_page as $pp): ?>
+                                    <option value="<?php echo $pp; ?>" <?php if ($per_page === $pp)
+                                           echo 'selected'; ?>>
+                                        <?php echo $pp; ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+
+                        <div class="filter-field filter-checkbox-field">
+                            <input type="hidden" name="hide_past" id="filter-hide-past-hidden" value="0">
+                            <label class="filter-checkbox-label" for="filter-hide-past">
+                                <input type="checkbox" id="filter-hide-past" name="hide_past" value="1" <?php if ($hide_past)
+                                    echo 'checked'; ?>>
+                                <span>Hide past events</span>
+                            </label>
+                        </div>
+
+                        <div class="filter-field filter-search-field">
+                            <label for="filter-search" class="visually-hidden">Search events</label>
+                            <div class="filter-search-group">
+                                <input type="search" id="filter-search" name="q"
+                                    value="<?php echo htmlspecialchars($search_query); ?>"
+                                    data-initial-query="<?php echo htmlspecialchars($search_query); ?>"
+                                    placeholder="Fuzzy search name, tag, or asset..."
+                                    autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"
+                                    enterkeyhint="search">
+                                <button type="submit" class="btn btn-sm">Search</button>
+                                <?php if ($search_query !== ''): ?>
+                                    <a href="<?php echo htmlspecialchars(urlWithParams([], ['q', 'page'])); ?>"
+                                        class="btn btn-sm btn-clear-search">Clear</a>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                    <?php endif; ?>
+
+                    <?php if ($view != 'list'): ?>
+                        <div class="filter-field">
+                            <label for="filter-date">Date</label>
+                            <input type="date" id="filter-date" name="date" value="<?php echo htmlspecialchars($filter_date); ?>">
+                        </div>
+                    <?php endif; ?>
+                </form>
+            </search>
 
             <div style="display:flex; gap:8px;">
                 <?php if (has_role('admin')): ?>
@@ -512,7 +687,7 @@ if ($view == 'list') {
                         <i class="bi bi-arrow-down-up"></i> Import / Export
                     </a>
                 <?php endif; ?>
-                <a href="create_event.php?<?php echo http_build_query($_GET); ?>" class="btn btn-secondary">+ New Event</a>
+                <a href="<?php echo htmlspecialchars('create_event.php?' . http_build_query($_GET)); ?>" class="btn btn-secondary">+ New Event</a>
             </div>
         </div>
 
@@ -530,33 +705,59 @@ if ($view == 'list') {
 
         <!-- Views Content -->
         <?php if ($view == 'list'): ?>
+            <div class="list-meta-bar">
+                <span>
+                    <?php if ($total_items > 0): ?>
+                        Showing <?php echo $showing_start; ?>–<?php echo $showing_end; ?> of <?php echo $total_items; ?>
+                        <?php echo $hide_past ? 'active ' : ''; ?><?php echo $total_items === 1 ? 'event' : 'events'; ?>
+                    <?php else: ?>
+                        0 <?php echo $hide_past ? 'active ' : ''; ?>events
+                    <?php endif; ?>
+                    <?php if ($search_query !== ''): ?>
+                        matching &ldquo;<?php echo htmlspecialchars($search_query); ?>&rdquo;
+                    <?php endif; ?>
+                </span>
+                <?php if ($search_query !== '' && !$has_explicit_sort): ?>
+                    <span class="list-meta-badge">Sorted by best match</span>
+                <?php endif; ?>
+            </div>
             <table>
                 <thead>
                     <tr>
-                        <th><a href="<?php echo urlWithParam('sort', 'status') . '&order=' . ($sort_col == 'status' && $sort_order == 'asc' ? 'desc' : 'asc'); ?>"
+                        <th scope="col"><a href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'status', 'order' => ($sort_col == 'status' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
                                 style="color:inherit; text-decoration:none;">Status
                                 <?php if ($sort_col == 'status')
                                     echo $sort_order == 'asc' ? '▲' : '▼'; ?></a></th>
-                        <th><a href="<?php echo urlWithParam('sort', 'priority') . '&order=' . ($sort_col == 'priority' && $sort_order == 'asc' ? 'desc' : 'asc'); ?>"
+                        <th scope="col"><a href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'priority', 'order' => ($sort_col == 'priority' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
                                 style="color:inherit; text-decoration:none;">Priority
                                 <?php if ($sort_col == 'priority')
                                     echo $sort_order == 'asc' ? '▲' : '▼'; ?></a></th>
-                        <th><a href="<?php echo urlWithParam('sort', 'name') . '&order=' . ($sort_col == 'name' && $sort_order == 'asc' ? 'desc' : 'asc'); ?>"
+                        <th scope="col"><a href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'name', 'order' => ($sort_col == 'name' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
                                 style="color:inherit; text-decoration:none;">Event Name
                                 <?php if ($sort_col == 'name')
                                     echo $sort_order == 'asc' ? '▲' : '▼'; ?></a></th>
-                        <th>Tag</th>
-                        <th><a href="<?php echo urlWithParam('sort', 'start_time') . '&order=' . ($sort_col == 'start_time' && $sort_order == 'asc' ? 'desc' : 'asc'); ?>"
+                        <th scope="col">Tag</th>
+                        <th scope="col"><a href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'start_time', 'order' => ($sort_col == 'start_time' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
                                 style="color:inherit; text-decoration:none;">Start Time
                                 <?php if ($sort_col == 'start_time')
                                     echo $sort_order == 'asc' ? '▲' : '▼'; ?></a></th>
-                        <th>End Time</th>
-                        <th>Asset</th>
-                        <th>Actions</th>
+                        <th scope="col">End Time</th>
+                        <th scope="col">Asset</th>
+                        <th scope="col">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
-                <tbody>
+                    <?php if (empty($events)): ?>
+                        <tr class="empty-state-row">
+                            <td colspan="8">
+                                No <?php echo $hide_past ? 'active ' : ''; ?>events found<?php echo $search_query !== '' ? ' matching &ldquo;' . htmlspecialchars($search_query) . '&rdquo;' : ''; ?>.
+                                <?php if ($hide_past): ?>
+                                    <a href="<?php echo htmlspecialchars(urlWithParams(['hide_past' => '0'], ['page'])); ?>"
+                                        style="color:var(--accent-color); margin-left:6px;">Show past events</a>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endif; ?>
                     <?php foreach ($events as $ev):
                         $live_tags = [];
                         $is_series = isset($ev['type']) && $ev['type'] == 'series';
@@ -614,19 +815,18 @@ if ($view == 'list') {
                             // One-off / Exception
                             $start = new DateTime($ev['start_time'], new DateTimeZone('UTC'));
                             $end = new DateTime($ev['end_time'], new DateTimeZone('UTC'));
-                            $now = new DateTime(null, new DateTimeZone('UTC'));
+                            $now = new DateTime('now', new DateTimeZone('UTC'));
+                            $is_past_event = ($end < $now);
 
                             $status = 'Future';
                             $status_color = '#aaa';
-                            if ($end < $now) {
+                            if ($is_past_event) {
                                 $status = 'Past';
                                 $status_color = '#555';
                             } elseif ($start <= $now && $end > $now) {
                                 $status = 'Live';
                                 $status_color = 'var(--error-color)';
-                            }
-
-                            if ($is_exception) {
+                            } elseif ($is_exception) {
                                 $status = 'Exception';
                                 $status_color = 'orange';
                             }
@@ -656,6 +856,9 @@ if ($view == 'list') {
                                 <?php endif; ?>
                                 <span
                                     style="color:<?php echo $status_color; ?>; font-weight:bold;"><?php echo $status; ?></span>
+                                <?php if (!$is_series && $is_exception && !empty($is_past_event)): ?>
+                                    <br><small style="color:orange;">(Exception)</small>
+                                <?php endif; ?>
                             </td>
                             <td>
                                 <?php
@@ -734,7 +937,8 @@ if ($view == 'list') {
                                         $btn_class = ''; // Default style
                                     }
                                     ?>
-                                    <a href="<?php echo $edit_link; ?>" class="btn btn-sm <?php echo $btn_class; ?>"
+                                    <a href="<?php echo htmlspecialchars($edit_link); ?>" class="btn btn-sm <?php echo $btn_class; ?>"
+                                        aria-label="<?php echo htmlspecialchars($btn_text . ' ' . $ev['event_name'], ENT_QUOTES); ?>"
                                         style="<?php echo ($status == 'Past' || $status == 'Ended') ? 'background:#555; color:#aaa;' : ''; ?>"><?php echo $btn_text; ?></a>
                                 <?php endif; ?>
                             </td>
@@ -744,28 +948,43 @@ if ($view == 'list') {
             </table>
 
             <!-- Pagination -->
-            <div class="pagination">
-                <?php
-                $range = 5;
-                $show_first = ($page > $range + 1);
-                $show_last = ($page < $total_pages - $range);
+            <?php if ($total_pages > 1): ?>
+                <nav class="pagination" aria-label="Events pagination">
+                    <?php if ($page > 1): ?>
+                        <a href="<?php echo htmlspecialchars(urlWithParam('page', $page - 1)); ?>" class="page-link">&laquo; Prev</a>
+                    <?php else: ?>
+                        <span class="page-link disabled" aria-disabled="true">&laquo; Prev</span>
+                    <?php endif; ?>
 
-                if ($show_first) {
-                    echo '<a href="' . urlWithParam('page', 1) . '" class="page-link">1</a>';
-                    echo '<span class="page-link" style="border:none; background:none;">...</span>';
-                }
+                    <?php
+                    $range = 5;
+                    $show_first = ($page > $range + 1);
+                    $show_last = ($page < $total_pages - $range);
 
-                for ($i = max(1, $page - $range); $i <= min($total_pages, $page + $range); $i++) {
-                    $active = ($page == $i) ? 'active' : '';
-                    echo '<a href="' . urlWithParam('page', $i) . '" class="page-link ' . $active . '">' . $i . '</a>';
-                }
+                    if ($show_first) {
+                        echo '<a href="' . htmlspecialchars(urlWithParam('page', 1)) . '" class="page-link">1</a>';
+                        echo '<span class="page-link" style="border:none; background:none;">...</span>';
+                    }
 
-                if ($show_last) {
-                    echo '<span class="page-link" style="border:none; background:none;">...</span>';
-                    echo '<a href="' . urlWithParam('page', $total_pages) . '" class="page-link">' . $total_pages . '</a>';
-                }
-                ?>
-            </div>
+                    for ($i = max(1, $page - $range); $i <= min($total_pages, $page + $range); $i++) {
+                        $active = ($page == $i) ? 'active' : '';
+                        $aria_current = ($page == $i) ? ' aria-current="page"' : '';
+                        echo '<a href="' . htmlspecialchars(urlWithParam('page', $i)) . '" class="page-link ' . $active . '"' . $aria_current . '>' . $i . '</a>';
+                    }
+
+                    if ($show_last) {
+                        echo '<span class="page-link" style="border:none; background:none;">...</span>';
+                        echo '<a href="' . htmlspecialchars(urlWithParam('page', $total_pages)) . '" class="page-link">' . $total_pages . '</a>';
+                    }
+                    ?>
+
+                    <?php if ($page < $total_pages): ?>
+                        <a href="<?php echo htmlspecialchars(urlWithParam('page', $page + 1)); ?>" class="page-link">Next &raquo;</a>
+                    <?php else: ?>
+                        <span class="page-link disabled" aria-disabled="true">Next &raquo;</span>
+                    <?php endif; ?>
+                </nav>
+            <?php endif; ?>
 
         <?php elseif ($view == 'month'): ?>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
