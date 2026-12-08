@@ -3,6 +3,88 @@ require_once 'auth.php';
 require_once '../db_connect.php';
 date_default_timezone_set('America/New_York');
 
+/**
+ * Checks whether a recurring series has at least one scheduled occurrence
+ * within an inclusive local date range [rangeStart, rangeEnd] (Y-m-d).
+ */
+function recurringSeriesHasOccurrenceInRange(array $seriesRow, string $rangeStart, string $rangeEnd): bool
+{
+    $effectiveStart = max($rangeStart, (string) ($seriesRow['start_date'] ?? ''));
+    $effectiveEnd = $rangeEnd;
+    if (!empty($seriesRow['end_date']) && $seriesRow['end_date'] < $effectiveEnd) {
+        $effectiveEnd = (string) $seriesRow['end_date'];
+    }
+
+    if ($effectiveStart === '' || $effectiveStart > $effectiveEnd) {
+        return false;
+    }
+
+    $recurrenceType = $seriesRow['recurrence_type'] ?? '';
+    if ($recurrenceType === 'daily') {
+        return true;
+    }
+
+    if ($recurrenceType === 'weekly') {
+        $rawDays = $seriesRow['recurrence_days'] ?? null;
+        if ($rawDays === '' || $rawDays === null) {
+            return false;
+        }
+
+        $days = array_map('trim', explode(',', (string) $rawDays));
+        $tzLocal = new DateTimeZone('America/New_York');
+        $cursor = new DateTime($effectiveStart, $tzLocal);
+        $endDt = new DateTime($effectiveEnd, $tzLocal);
+
+        for ($i = 0; $i < 7 && $cursor <= $endDt; $i++) {
+            if (in_array($cursor->format('w'), $days, true)) {
+                return true;
+            }
+            $cursor->modify('+1 day');
+        }
+        return false;
+    }
+
+    return false;
+}
+
+/**
+ * Computes how a recurring series should be deleted or ended while preserving past history.
+ */
+function computeRecurringDeletePlan(array $seriesRow, string $eventStartUtc, string $todayLocal): array
+{
+    $tzUtc = new DateTimeZone('UTC');
+    $tzLocal = new DateTimeZone('America/New_York');
+
+    $targetStartDate = (new DateTime($eventStartUtc, $tzUtc))->setTimezone($tzLocal)->format('Y-m-d');
+    if ($targetStartDate < $todayLocal) {
+        $targetStartDate = $todayLocal;
+    }
+
+    $yesterdayLocal = (new DateTime($todayLocal, $tzLocal))->modify('-1 day')->format('Y-m-d');
+    $newEndDate = (new DateTime($targetStartDate, $tzLocal))->modify('-1 day')->format('Y-m-d');
+
+    if (!empty($seriesRow['end_date']) && $newEndDate > $seriesRow['end_date']) {
+        $newEndDate = (string) $seriesRow['end_date'];
+    }
+
+    if ($newEndDate >= $todayLocal && !recurringSeriesHasOccurrenceInRange($seriesRow, $todayLocal, $newEndDate)) {
+        $newEndDate = $yesterdayLocal;
+    }
+
+    $afterNewEndDate = (new DateTime($newEndDate, $tzLocal))->modify('+1 day')->format('Y-m-d');
+    $cutoffDate = min($targetStartDate, $afterNewEndDate);
+    $cutoffUtc = (new DateTime($cutoffDate . ' 00:00:00', $tzLocal))->setTimezone($tzUtc)->format('Y-m-d H:i:s');
+
+    $hasHistory = recurringSeriesHasOccurrenceInRange($seriesRow, (string) ($seriesRow['start_date'] ?? ''), $newEndDate);
+
+    return [
+        'target_start_date' => $targetStartDate,
+        'new_end_date'      => $newEndDate,
+        'cutoff_utc'        => $cutoffUtc,
+        'hard_delete'       => !$hasHistory,
+    ];
+}
+
 if (!isset($_GET['id'])) {
     header("Location: index.php");
     exit;
@@ -16,7 +98,7 @@ if (strpos($event_id_param, 'recur_') === 0) {
     // Generated Instance: recur_{id}_{timestamp}
     $parts = explode('_', $event_id_param);
     $recur_id = (int) $parts[1];
-    $ts = (int) $parts[2];
+    $ts = isset($parts[2]) ? (int) $parts[2] : 0;
 
     $stmt = $pdo->prepare("SELECT * FROM recurring_events WHERE id = ?");
     $stmt->execute([$recur_id]);
@@ -495,37 +577,51 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['action']) && $_POST['a
     if ($is_read_only) {
         $errors[] = "This event has already ended and cannot be deleted.";
     } else {
-        $update_scope = $_POST['update_scope'] ?? 'only_this';
-
         try {
             $pdo->beginTransaction();
 
-            if ($is_series) {
-                $recur_id = $event['recurring_event_id'];
+            if ($is_generated && $series_row) {
+                $recur_id = (int) $series_row['id'];
+                $plan = computeRecurringDeletePlan($series_row, $event['start_time'], date('Y-m-d'));
 
-                if ($update_scope == 'future' || $update_scope == 'all') {
-                    // End Series
-                    $start_date = (new DateTime($event['start_time']))->format('Y-m-d');
-                    $split_date = new DateTime($start_date);
-                    $split_date->modify('-1 day');
-                    $new_end_date = $split_date->format('Y-m-d');
+                // Remove future exception rows for this series before ending or deleting it.
+                $stmt_del_ex = $pdo->prepare("DELETE FROM events WHERE recurring_event_id = ? AND is_exception = 1 AND (start_time >= ? OR original_start_time >= ?)");
+                $stmt_del_ex->execute([$recur_id, $plan['cutoff_utc'], $plan['cutoff_utc']]);
 
+                if ($plan['hard_delete']) {
+                    $pdo->prepare("DELETE FROM recurring_events WHERE id = ?")->execute([$recur_id]);
+                } else {
                     $stmt_upd = $pdo->prepare("UPDATE recurring_events SET end_date = ? WHERE id = ?");
-                    $stmt_upd->execute([$new_end_date, $recur_id]);
+                    $stmt_upd->execute([$plan['new_end_date'], $recur_id]);
                 }
-                // 'only_this' delete not supported for recurring, maybe show error or disable button?
+            } elseif (!$is_generated && !empty($event['is_exception'])) {
+                $pdo->prepare("DELETE FROM events WHERE id = ?")->execute([$event_id]);
+            } elseif ($is_series && !empty($parent_id)) {
+                $tz_utc = new DateTimeZone('UTC');
+                $tz_local = new DateTimeZone('America/New_York');
+                $today_local = date('Y-m-d');
+                $target_start_date = (new DateTime($event['start_time'], $tz_utc))->setTimezone($tz_local)->format('Y-m-d');
+                if ($target_start_date < $today_local) {
+                    $target_start_date = $today_local;
+                }
+                $cutoff_utc = (new DateTime($target_start_date . ' 00:00:00', $tz_local))->setTimezone($tz_utc)->format('Y-m-d H:i:s');
 
+                $stmt_del_legacy = $pdo->prepare("DELETE FROM events WHERE (id = ? OR parent_event_id = ?) AND start_time >= ?");
+                $stmt_del_legacy->execute([$parent_id, $parent_id, $cutoff_utc]);
             } else {
                 // One-off delete
                 $pdo->prepare("DELETE FROM events WHERE id = ?")->execute([$event_id]);
             }
 
             $pdo->commit();
-            header("Location: index.php?" . $back_query);
+            $redirect_url = $back_query !== '' ? ('index.php?' . $back_query) : 'index.php';
+            header("Location: " . $redirect_url);
             exit;
 
         } catch (Exception $e) {
-            $pdo->rollBack();
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             $errors[] = "Delete Error: " . $e->getMessage();
         }
     }
@@ -565,6 +661,22 @@ if ($asset_id > 0) {
         }
     }
 }
+
+// Build accurate delete confirmation prompt
+$delete_confirm_msg = 'Delete this event?';
+if ($is_generated && $series_row && !$is_read_only) {
+    $today_local = date('Y-m-d');
+    $delete_plan = computeRecurringDeletePlan($series_row, $event['start_time'], $today_local);
+    if ($delete_plan['hard_delete']) {
+        $delete_confirm_msg = 'Delete this recurring event series?';
+    } elseif ($delete_plan['new_end_date'] >= $today_local) {
+        $delete_confirm_msg = 'Delete this and all future occurrences starting ' . $delete_plan['target_start_date'] . '? Earlier occurrences will be preserved.';
+    } else {
+        $delete_confirm_msg = 'Delete this recurring event from today onward? Past occurrences will be preserved.';
+    }
+} elseif ($is_series && !$is_generated && !empty($parent_id)) {
+    $delete_confirm_msg = 'Delete this and all future occurrences of this recurring series?';
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -596,7 +708,7 @@ if ($asset_id > 0) {
             </h1>
             <?php if ($is_edit && !$is_read_only): ?>
                 <form action="edit_event.php?<?php echo htmlspecialchars($form_action_query); ?>" method="POST"
-                    onsubmit="return confirm('Delete this event?');" style="margin:0;">
+                    onsubmit="return confirm(<?php echo htmlspecialchars(json_encode($delete_confirm_msg), ENT_QUOTES, 'UTF-8'); ?>);" style="margin:0;">
                     <input type="hidden" name="action" value="delete_event">
                     <button type="submit" class="btn-delete" style="padding: 5px 10px; font-size: 0.8em; width:auto;">Delete
                         Event</button>
