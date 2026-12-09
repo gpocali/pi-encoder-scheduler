@@ -279,6 +279,17 @@ The `Event-Refactor` branch contains experimental features that were being devel
 - **Sport Durations & Graphics:**
   Configured in `root/includes/hofstra_sports_config.php`. Graphics are auto-imported into `/uploads/` and `assets` with MD5 deduplication. To regenerate the 1920×1080 PNG graphics, run `python tools/generate_sports_graphics.py`.
 
+### Asset Scan & Preview Repair
+`root/repair_assets.php` scans all entries in `assets`, restores missing/corrupted Hofstra graphics, fixes file permissions (`0664` / `nginx:nginx`), repairs `mime_type`, `size_bytes`, `md5_hash`, and empty `display_name` metadata, and pre-generates missing 1920×1080 JPEG snapshots in `/uploads/cache/`.
+
+- `install.sh` automatically runs `root/repair_assets.php` during setup/updates when `/etc/scheduler/db_info.conf` exists.
+- Manual usage:
+  ```bash
+  php root/repair_assets.php --dry-run
+  php root/repair_assets.php
+  php root/repair_assets.php --rebuild-cache
+  ```
+
 ## License
 
 GPL-3.0

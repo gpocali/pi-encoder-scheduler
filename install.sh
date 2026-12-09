@@ -235,7 +235,17 @@ else
     echo " Run manually: mariadb-tzinfo-to-sql /usr/share/zoneinfo | mariadb -u root -p mysql"
 fi
 
-### 10. Final Status ###
+### 10. Asset Scan & Preview Repair ###
+echo " Scanning and repairing assets..."
+PHP_BIN="$(command -v php 2>/dev/null || command -v php84 2>/dev/null || true)"
+if [ -n "$PHP_BIN" ] && [ -f "$SCRIPT_DIR/root/repair_assets.php" ] && [ -f /etc/scheduler/db_info.conf ]; then
+    "$PHP_BIN" "$SCRIPT_DIR/root/repair_assets.php" || \
+        echo " Warning: Asset repair check encountered an error (is the database initialized?)."
+else
+    echo " Skipping asset repair (requires configured /etc/scheduler/db_info.conf and PHP CLI)."
+fi
+
+### 11. Final Status ###
 echo ""
 echo "=== Installation/Update Complete ==="
 echo ""
