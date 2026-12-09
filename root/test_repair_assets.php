@@ -7,6 +7,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/includes/AssetRepairer.php';
+require_once __DIR__ . '/includes/TestDbHelper.php';
+
+$testStartAt = microtime(true);
 
 function assertTrue(bool $condition, string $message): void
 {
@@ -29,19 +32,7 @@ function assertSame($expected, $actual, string $message): void
 
 function createRepairTestPdo(): PDO
 {
-    $pdo = new PDO('sqlite::memory:');
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    $pdo->exec("CREATE TABLE assets (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        filename_disk TEXT NOT NULL,
-        filename_original TEXT NOT NULL,
-        display_name TEXT NULL,
-        mime_type TEXT NOT NULL,
-        md5_hash TEXT NOT NULL,
-        uploaded_by INTEGER NULL,
-        size_bytes INTEGER NULL
-    )");
-    return $pdo;
+    return TestDbHelper::createIsolatedSchedulerDb(false);
 }
 
 function makeTempDir(): string
@@ -183,7 +174,9 @@ try {
     assertSame(4, $res2['ok'], 'All 4 valid assets pass cleanly on second run');
     echo "[PASS] Real repair run, cache generation, and idempotent second run.\n";
 
-    echo "\nALL ASSET REPAIR TESTS PASSED.\n";
+    $elapsedMs = (int) round((microtime(true) - $testStartAt) * 1000);
+    echo "\nALL ASSET REPAIR TESTS PASSED (MariaDB pdo_mysql, {$elapsedMs} ms).\n";
 } finally {
+    TestDbHelper::cleanupAll();
     removeDirRecursive($uploadsDir);
 }

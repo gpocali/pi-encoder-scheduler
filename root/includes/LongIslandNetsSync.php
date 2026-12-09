@@ -1080,8 +1080,11 @@ class LongIslandNetsSync
 
     private function extractGameIdSeasonCode(string $gameId): string
     {
-        if (strlen($gameId) >= 5 && ctype_digit(substr($gameId, 3, 2))) {
-            return substr($gameId, 3, 2);
+        if (strlen($gameId) >= 5) {
+            $code = substr($gameId, 3, 2);
+            if (preg_match('/^\d{2}$/', $code) === 1) {
+                return $code;
+            }
         }
         return '';
     }

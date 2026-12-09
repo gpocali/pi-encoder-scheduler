@@ -8,6 +8,9 @@ declare(strict_types=1);
 
 $config = require __DIR__ . '/includes/islanders_config.php';
 require_once __DIR__ . '/includes/IslandersSync.php';
+require_once __DIR__ . '/includes/TestDbHelper.php';
+
+$testStartAt = microtime(true);
 
 function assertTrue(bool $condition, string $message): void
 {
@@ -30,60 +33,15 @@ function assertSame($expected, $actual, string $message): void
 
 function createTestPdo(): PDO
 {
-    $pdo = new PDO('sqlite::memory:');
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    $pdo->exec('PRAGMA foreign_keys = ON');
-
-    $pdo->exec("CREATE TABLE tags (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        tag_name TEXT NOT NULL UNIQUE
-    )");
-    $pdo->exec("CREATE TABLE assets (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        filename_disk TEXT NOT NULL,
-        filename_original TEXT NOT NULL,
-        display_name TEXT NULL,
-        mime_type TEXT NOT NULL,
-        uploaded_at TEXT DEFAULT CURRENT_TIMESTAMP,
-        md5_hash TEXT NOT NULL,
-        uploaded_by INTEGER NULL,
-        size_bytes INTEGER NULL
-    )");
-    $pdo->exec("CREATE TABLE asset_tags (
-        asset_id INTEGER NOT NULL,
-        tag_id INTEGER NOT NULL,
-        PRIMARY KEY (asset_id, tag_id),
-        FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE CASCADE,
-        FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
-    )");
-    $pdo->exec("CREATE TABLE events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        event_name TEXT NOT NULL,
-        start_time TEXT NOT NULL,
-        end_time TEXT NOT NULL,
-        asset_id INTEGER NOT NULL,
-        tag_id INTEGER NOT NULL,
-        priority INTEGER NOT NULL DEFAULT 0,
-        FOREIGN KEY (asset_id) REFERENCES assets(id),
-        FOREIGN KEY (tag_id) REFERENCES tags(id)
-    )");
-    $pdo->exec("CREATE TABLE event_tags (
-        event_id INTEGER NOT NULL,
-        tag_id INTEGER NOT NULL,
-        PRIMARY KEY (event_id, tag_id),
-        FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
-        FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
-    )");
-
-    $pdo->exec("INSERT INTO tags (tag_name) VALUES ('WRHU'), ('HAWC'), ('SPEV')");
-    return $pdo;
+    return TestDbHelper::createIsolatedSchedulerDb(true);
 }
 
 $fixedClock = static function (): DateTimeImmutable {
     return new DateTimeImmutable('2026-12-09 18:00:00', new DateTimeZone('UTC'));
 };
 
-// 1. Team name resolution & formatting (including NY Islanders placeName duplication guard, Utah Mammoth, Montreal, unknown fallback)
+try {
+    // 1. Team name resolution & formatting (including NY Islanders placeName duplication guard, Utah Mammoth, Montreal, unknown fallback)
 $pdo1 = createTestPdo();
 $syncUnit = new IslandersSync($pdo1, $config, null, $fixedClock);
 
@@ -297,7 +255,7 @@ assertSame(3, $dryRes['adopted'], 'Dry-run previews 3 adoptions (CAR, NYR, split
 assertSame(1, $dryRes['merged_duplicates'], 'Dry-run previews 1 merged duplicate');
 assertSame(1, $dryRes['deleted'], 'Dry-run previews 1 cancelled untracked deletion');
 assertSame(1, $dryRes['skipped_past'], 'Dry-run previews 1 past game skipped');
-assertSame(0, (int) $pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='external_event_sync'")->fetchColumn(), 'Dry-run does not create external_event_sync');
+assertSame(false, TestDbHelper::tableExists($pdo, 'external_event_sync'), 'Dry-run does not create external_event_sync');
 assertSame(5, (int) $pdo->query("SELECT COUNT(*) FROM events")->fetchColumn(), 'Dry-run leaves existing events untouched');
 echo "[PASS] Fresh DB dry-run succeeds cleanly without mutations.\n";
 
@@ -403,4 +361,8 @@ assertTrue($threwNet, 'Network failure throws RuntimeException');
 assertSame(2, (int) $pdo->query("SELECT COUNT(*) FROM external_event_sync")->fetchColumn(), 'Network failure preserves existing DB state');
 echo "[PASS] Past-event protection, season-scoped deletion safety, and network-failure safety.\n";
 
-echo "\nALL TESTS PASSED.\n";
+    $elapsedMs = (int) round((microtime(true) - $testStartAt) * 1000);
+    echo "\nALL TESTS PASSED (MariaDB pdo_mysql, {$elapsedMs} ms).\n";
+} finally {
+    TestDbHelper::cleanupAll();
+}
