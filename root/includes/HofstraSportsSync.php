@@ -336,14 +336,25 @@ class HofstraSportsSync
             return ['asset_id' => $assetId, 'imported' => false];
         }
 
-        $stmtCheck = $this->pdo->prepare("SELECT id FROM assets WHERE md5_hash = ? LIMIT 1");
+        $stmtCheck = $this->pdo->prepare("SELECT id, filename_disk FROM assets WHERE md5_hash = ? LIMIT 1");
         $stmtCheck->execute([$md5]);
-        $existingId = $stmtCheck->fetchColumn();
+        $existingRow = $stmtCheck->fetch(PDO::FETCH_ASSOC);
 
-        if ($existingId !== false) {
-            $assetId = (int) $existingId;
+        if ($existingRow !== false) {
+            $assetId = (int) $existingRow['id'];
             $this->assetCache[$md5] = $assetId;
             if (!$dryRun) {
+                $uploadsClean = rtrim($uploadsDir, '/\\');
+                $existingDiskPath = $uploadsClean . DIRECTORY_SEPARATOR . $existingRow['filename_disk'];
+                if (!is_file($existingDiskPath)) {
+                    if (!is_dir($uploadsClean) && !mkdir($uploadsClean, 0775, true) && !is_dir($uploadsClean)) {
+                        throw new RuntimeException("Failed to create uploads directory: $uploadsClean");
+                    }
+                    if (!copy($sourcePath, $existingDiskPath)) {
+                        throw new RuntimeException("Failed restoring missing asset file $existingDiskPath");
+                    }
+                    $this->setUploadPermissions($existingDiskPath);
+                }
                 $this->ensureAssetTags($assetId, $tagIds);
             }
             return ['asset_id' => $assetId, 'imported' => false];
@@ -367,7 +378,7 @@ class HofstraSportsSync
         if (!copy($sourcePath, $destPath)) {
             throw new RuntimeException("Failed copying $sourcePath to $destPath");
         }
-        @chmod($destPath, 0644);
+        $this->setUploadPermissions($destPath);
 
         $sizeBytes = filesize($destPath);
         $mimeType = 'image/png';
@@ -395,6 +406,64 @@ class HofstraSportsSync
         $this->ensureAssetTags($assetId, $tagIds);
 
         return ['asset_id' => $assetId, 'imported' => true];
+    }
+
+    /**
+     * Ensure all configured Hofstra sport graphics are imported into assets and /uploads/.
+     *
+     * @param int[] $tagIds
+     */
+    public function ensureAllSportAssets(
+        array $tagIds,
+        string $graphicsDir,
+        string $uploadsDir,
+        bool $dryRun = false
+    ): int {
+        $imported = 0;
+        foreach (array_keys($this->config['sports'] ?? []) as $sportKey) {
+            $res = $this->ensureSportAsset((string) $sportKey, $tagIds, $graphicsDir, $uploadsDir, $dryRun);
+            if ($res['imported']) {
+                $imported++;
+            }
+        }
+        return $imported;
+    }
+
+    /**
+     * Import all configured sport graphics without fetching or syncing the schedule.
+     */
+    public function importAllGraphics(array $options = []): array
+    {
+        $dryRun = !empty($options['dry_run']);
+        $createMissingTags = !empty($options['create_missing_tags']);
+        $graphicsDir = $options['graphics_dir'] ?? (__DIR__ . '/../assets/hofstra_sports');
+        $uploadsDir = $options['uploads_dir'] ?? '/uploads';
+
+        $requiredTagNames = array_keys($this->config['stream_patterns'] ?? ['WRHU' => '', 'HAWC' => '']);
+        $tagMap = $this->resolveTagIds($requiredTagNames, $createMissingTags, $dryRun);
+        $allStreamTagIds = array_values(array_filter($tagMap, static fn ($id): bool => $id > 0));
+
+        $startedTx = false;
+        if (!$dryRun) {
+            $this->pdo->beginTransaction();
+            $startedTx = true;
+        }
+
+        try {
+            $imported = $this->ensureAllSportAssets($allStreamTagIds, $graphicsDir, $uploadsDir, $dryRun);
+            if ($startedTx) {
+                $this->pdo->commit();
+            }
+            return [
+                'total_sports' => count($this->config['sports'] ?? []),
+                'assets_imported' => $imported,
+            ];
+        } catch (Throwable $e) {
+            if ($startedTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 
     /**
@@ -467,6 +536,15 @@ class HofstraSportsSync
 
         try {
             $tracked = $this->loadTrackedEvents($source, $dryRun);
+
+            // Eagerly ensure the full complement of Hofstra sport graphics are imported and tagged
+            $allStreamTagIds = array_values(array_filter($tagMap, static fn ($id): bool => $id > 0));
+            $summary['assets_imported'] += $this->ensureAllSportAssets(
+                $allStreamTagIds,
+                $graphicsDir,
+                $uploadsDir,
+                $dryRun
+            );
 
             // 3. Upsert desired events (skip events that have already ended)
             foreach ($desiredEvents as $extId => $item) {
@@ -634,6 +712,15 @@ class HofstraSportsSync
         }
 
         return $summary;
+    }
+
+    private function setUploadPermissions(string $path): void
+    {
+        @chmod($path, 0664);
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            @chown($path, 'nginx');
+            @chgrp($path, 'nginx');
+        }
     }
 
     private function defaultHttpGet(string $url): string

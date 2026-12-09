@@ -239,6 +239,7 @@ try {
     $dryRes = $sync1->sync(['months' => 2, 'dry_run' => true, 'graphics_dir' => $graphicsDir, 'uploads_dir' => $uploadsDir]);
     assertSame(2, $dryRes['created'], 'Fresh DB dry-run previews 2 creates');
     assertSame(1, $dryRes['adopted'], 'Fresh DB dry-run previews 1 adoption');
+    assertSame(count($config['sports']), $dryRes['assets_imported'], 'Fresh DB dry-run previews importing all 20 sport graphics');
     assertSame(0, (int) $pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='external_event_sync'")->fetchColumn(), 'Dry-run does not create external_event_sync');
     echo "[PASS] Fresh DB dry-run succeeds without external_event_sync table.\n";
 
@@ -247,7 +248,13 @@ try {
     assertSame(2, $res1['created'], 'Run 1 creates 2 new future events (14489, 15001)');
     assertSame(1, $res1['adopted'], 'Run 1 adopts 1 pre-existing event (14490)');
     assertSame(1, $res1['skipped_past'], 'Run 1 skips 1 past game (14451)');
-    assertSame(2, $res1['assets_imported'], 'Run 1 imports 2 unique sport graphics (wbball, mlax)');
+    assertSame(count($config['sports']), $res1['assets_imported'], 'Run 1 imports all 20 sport graphics');
+
+    // Verify all 20 sport graphics exist in assets and are tagged to both WRHU (1) and HAWC (2)
+    $importedCount = (int) $pdo->query("SELECT COUNT(*) FROM assets WHERE filename_original LIKE 'hofstra_%'")->fetchColumn();
+    assertSame(count($config['sports']), $importedCount, 'All 20 Hofstra sport graphics exist in assets table');
+    $tagPairs = (int) $pdo->query("SELECT COUNT(*) FROM asset_tags at JOIN assets a ON a.id = at.asset_id WHERE a.filename_original LIKE 'hofstra_%' AND at.tag_id IN (1, 2)")->fetchColumn();
+    assertSame(count($config['sports']) * 2, $tagPairs, 'All 20 Hofstra sport graphics are linked to WRHU and HAWC');
 
     // Verify 14489 UTC times (18:00 EST -> 23:00 UTC; 2h -> 01:00 UTC next day) and priority=1
     $row14489 = $pdo->query("SELECT e.* FROM events e JOIN external_event_sync s ON s.event_id = e.id WHERE s.external_id = '14489'")->fetch(PDO::FETCH_ASSOC);

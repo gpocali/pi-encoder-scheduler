@@ -11,6 +11,7 @@
  *   --pregame=N            Optional pregame buffer in minutes before tipoff/start (default: 0)
  *   --force                Re-update tracked events even if source hash is unchanged
  *   --create-missing-tags  Auto-create WRHU / HAWC rows in tags if missing
+ *   --import-graphics-only Import all 20 sport graphics into assets and exit
  *   --uploads-dir=PATH     Override uploads directory (default: /uploads)
  *   --graphics-dir=PATH    Override sport graphics directory
  *   --fixture=PATH         Load GoHofstra calendar JSON array from local file instead of HTTP
@@ -34,6 +35,7 @@ function showUsage(): void
     echo "  --pregame=N            Minutes to start event before scheduled game time (default: 0)\n";
     echo "  --force                Force update of all matched future events\n";
     echo "  --create-missing-tags  Create WRHU and HAWC tags automatically if absent\n";
+    echo "  --import-graphics-only Import all 20 sport graphics without syncing schedule\n";
     echo "  --uploads-dir=PATH     Target uploads directory (default: /uploads)\n";
     echo "  --graphics-dir=PATH    Source sport PNGs directory (default: root/assets/hofstra_sports)\n";
     echo "  --fixture=PATH         Use local calendar JSON file instead of live HTTP\n";
@@ -47,6 +49,7 @@ $options = getopt('', [
     'pregame:',
     'force',
     'create-missing-tags',
+    'import-graphics-only',
     'uploads-dir:',
     'graphics-dir:',
     'fixture:',
@@ -63,6 +66,7 @@ $quiet = isset($options['quiet']);
 $dryRun = isset($options['dry-run']);
 $force = isset($options['force']);
 $createMissingTags = isset($options['create-missing-tags']);
+$importGraphicsOnly = isset($options['import-graphics-only']);
 $months = isset($options['months']) ? max(1, (int) $options['months']) : 3;
 $pregame = isset($options['pregame']) ? max(0, (int) $options['pregame']) : 0;
 $uploadsDir = $options['uploads-dir'] ?? '/uploads';
@@ -135,6 +139,20 @@ if ($fixturePath !== null) {
 
 try {
     $syncer = new HofstraSportsSync($pdo, $config);
+    if ($importGraphicsOnly) {
+        $res = $syncer->importAllGraphics($syncOptions);
+        if (!$quiet) {
+            $prefix = $dryRun ? '[DRY-RUN] ' : '';
+            echo sprintf(
+                "%s[%s] Hofstra Sport Graphics check complete: total=%d, assets_imported=%d\n",
+                $prefix,
+                date('Y-m-d H:i:s T'),
+                $res['total_sports'],
+                $res['assets_imported']
+            );
+        }
+        exit(0);
+    }
     $summary = $syncer->sync($syncOptions);
 
     if (!$quiet) {
