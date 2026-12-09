@@ -234,6 +234,14 @@ try {
     };
 
     $sync1 = new HofstraSportsSync($pdo, $config, $fetcher1, $fixedClock);
+
+    // Dry-run before external_event_sync exists must succeed without table-not-found errors
+    $dryRes = $sync1->sync(['months' => 2, 'dry_run' => true, 'graphics_dir' => $graphicsDir, 'uploads_dir' => $uploadsDir]);
+    assertSame(2, $dryRes['created'], 'Fresh DB dry-run previews 2 creates');
+    assertSame(1, $dryRes['adopted'], 'Fresh DB dry-run previews 1 adoption');
+    assertSame(0, (int) $pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='external_event_sync'")->fetchColumn(), 'Dry-run does not create external_event_sync');
+    echo "[PASS] Fresh DB dry-run succeeds without external_event_sync table.\n";
+
     $res1 = $sync1->sync(['months' => 2, 'graphics_dir' => $graphicsDir, 'uploads_dir' => $uploadsDir]);
 
     assertSame(2, $res1['created'], 'Run 1 creates 2 new future events (14489, 15001)');

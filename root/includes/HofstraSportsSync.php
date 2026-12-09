@@ -538,7 +538,8 @@ class HofstraSportsSync
                     $adoptedId = $this->findAdoptableEvent(
                         $item['event_name'],
                         $item['start_time'],
-                        $targetTagIds[0] ?? 0
+                        $targetTagIds[0] ?? 0,
+                        $dryRun
                     );
 
                     if ($adoptedId !== null) {
@@ -852,24 +853,41 @@ class HofstraSportsSync
         }
     }
 
-    private function findAdoptableEvent(string $eventName, string $startUtc, int $primaryTagId): ?int
+    private function findAdoptableEvent(string $eventName, string $startUtc, int $primaryTagId, bool $dryRun = false): ?int
     {
         if ($primaryTagId <= 0) {
             return null;
         }
-        $stmt = $this->pdo->prepare(
-            "SELECT e.id
-             FROM events e
-             LEFT JOIN external_event_sync s ON s.event_id = e.id
-             WHERE s.id IS NULL
-               AND e.event_name = ?
-               AND e.start_time = ?
-               AND (e.tag_id = ? OR EXISTS (SELECT 1 FROM event_tags et WHERE et.event_id = e.id AND et.tag_id = ?))
-             LIMIT 1"
-        );
-        $stmt->execute([$eventName, $startUtc, $primaryTagId, $primaryTagId]);
-        $found = $stmt->fetchColumn();
-        return $found !== false ? (int) $found : null;
+        try {
+            $stmt = $this->pdo->prepare(
+                "SELECT e.id
+                 FROM events e
+                 LEFT JOIN external_event_sync s ON s.event_id = e.id
+                 WHERE s.id IS NULL
+                   AND e.event_name = ?
+                   AND e.start_time = ?
+                   AND (e.tag_id = ? OR EXISTS (SELECT 1 FROM event_tags et WHERE et.event_id = e.id AND et.tag_id = ?))
+                 LIMIT 1"
+            );
+            $stmt->execute([$eventName, $startUtc, $primaryTagId, $primaryTagId]);
+            $found = $stmt->fetchColumn();
+            return $found !== false ? (int) $found : null;
+        } catch (PDOException $e) {
+            if (!$dryRun) {
+                throw $e;
+            }
+            $stmt = $this->pdo->prepare(
+                "SELECT e.id
+                 FROM events e
+                 WHERE e.event_name = ?
+                   AND e.start_time = ?
+                   AND (e.tag_id = ? OR EXISTS (SELECT 1 FROM event_tags et WHERE et.event_id = e.id AND et.tag_id = ?))
+                 LIMIT 1"
+            );
+            $stmt->execute([$eventName, $startUtc, $primaryTagId, $primaryTagId]);
+            $found = $stmt->fetchColumn();
+            return $found !== false ? (int) $found : null;
+        }
     }
 
     private function insertNewEvent(array $item, array $tagIds, int $assetId): int
