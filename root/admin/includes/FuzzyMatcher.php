@@ -28,11 +28,17 @@ class FuzzyMatcher
         }
 
         $tokens = preg_split('/\s+/u', $q, -1, PREG_SPLIT_NO_EMPTY);
+        if ($tokens === false) {
+            $tokens = preg_split('/\s+/', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        }
         if (empty($tokens)) {
             return 100.0;
         }
 
-        $words = preg_split('/[^a-z0-9]+/u', $t, -1, PREG_SPLIT_NO_EMPTY);
+        $words = preg_split('/[^a-z0-9]+/', $t, -1, PREG_SPLIT_NO_EMPTY);
+        if (!is_array($words)) {
+            $words = [];
+        }
         $acronym = '';
         foreach ($words as $w) {
             $acronym .= $w[0];
@@ -245,7 +251,7 @@ class FuzzyMatcher
                 if ($prevMatchIdx === $xi - 1) {
                     $consecutive++;
                 }
-                if ($xi === 0 || !ctype_alnum($text[$xi - 1])) {
+                if ($xi === 0 || !self::isAlnumChar($text[$xi - 1])) {
                     $boundaryHits++;
                 }
                 $prevMatchIdx = $xi;
@@ -264,6 +270,17 @@ class FuzzyMatcher
         }
 
         return 0.0;
+    }
+
+    private static function isAlnumChar(string $ch): bool
+    {
+        if ($ch === '') {
+            return false;
+        }
+        $code = ord($ch[0]);
+        return ($code >= 48 && $code <= 57)
+            || ($code >= 65 && $code <= 90)
+            || ($code >= 97 && $code <= 122);
     }
 
     /**
