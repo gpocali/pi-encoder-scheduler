@@ -14,6 +14,7 @@ class AssetRepairer
     private string $uploadsDir;
     private string $cacheDir;
     private string $hofstraGraphicsDir;
+    private string $longIslandNetsGraphicsDir;
     private bool $dryRun;
     private bool $rebuildCache;
 
@@ -23,6 +24,7 @@ class AssetRepairer
         $this->uploadsDir = rtrim((string) ($options['uploads_dir'] ?? '/uploads'), '/\\');
         $this->cacheDir = rtrim((string) ($options['cache_dir'] ?? ($this->uploadsDir . DIRECTORY_SEPARATOR . 'cache')), '/\\');
         $this->hofstraGraphicsDir = rtrim((string) ($options['hofstra_graphics_dir'] ?? (__DIR__ . '/../assets/hofstra_sports')), '/\\');
+        $this->longIslandNetsGraphicsDir = rtrim((string) ($options['long_island_nets_graphics_dir'] ?? (__DIR__ . '/../assets/long_island_nets')), '/\\');
         $this->dryRun = !empty($options['dry_run']);
         $this->rebuildCache = !empty($options['rebuild_cache']);
     }
@@ -78,9 +80,9 @@ class AssetRepairer
             $diskPath = $this->uploadsDir . DIRECTORY_SEPARATOR . $diskName;
             $assetHadIssue = false;
 
-            $bundledPath = $this->findBundledHofstraGraphic($origName);
+            $bundledPath = $this->findBundledGraphic($origName);
 
-            // 1. Check disk file existence & Hofstra graphic auto-restore
+            // 1. Check disk file existence & bundled graphic auto-restore
             if ($diskName === '' || !is_file($diskPath)) {
                 if ($bundledPath !== null && $diskName !== '') {
                     if (!$this->dryRun) {
@@ -91,7 +93,7 @@ class AssetRepairer
                         $this->setFilePermissions($diskPath);
                     }
                     $summary['repaired_files']++;
-                    $summary['actions'][] = "Asset #$assetId ($origName): restored missing file from bundled Hofstra graphics";
+                    $summary['actions'][] = "Asset #$assetId ($origName): restored missing file from bundled graphics";
                     $assetHadIssue = true;
                 } else {
                     $summary['missing_files']++;
@@ -114,7 +116,7 @@ class AssetRepairer
                         }
                     }
                     $summary['repaired_files']++;
-                    $summary['actions'][] = "Asset #$assetId ($origName): replaced corrupted/outdated Hofstra graphic on disk";
+                    $summary['actions'][] = "Asset #$assetId ($origName): replaced corrupted/outdated bundled graphic on disk";
                     $assetHadIssue = true;
                 }
             }
@@ -233,13 +235,21 @@ class AssetRepairer
         return $summary;
     }
 
-    private function findBundledHofstraGraphic(string $origName): ?string
+    private function findBundledGraphic(string $origName): ?string
     {
         $base = basename($origName);
-        if ($base === '' || strpos($base, 'hofstra_') !== 0 || substr($base, -4) !== '.png') {
+        if ($base === '' || substr($base, -4) !== '.png') {
             return null;
         }
-        $candidate = $this->hofstraGraphicsDir . DIRECTORY_SEPARATOR . $base;
+
+        if (strpos($base, 'hofstra_') === 0) {
+            $candidate = $this->hofstraGraphicsDir . DIRECTORY_SEPARATOR . $base;
+        } elseif (strpos($base, 'long_island_nets_') === 0) {
+            $candidate = $this->longIslandNetsGraphicsDir . DIRECTORY_SEPARATOR . $base;
+        } else {
+            return null;
+        }
+
         if (!is_file($candidate)) {
             return null;
         }

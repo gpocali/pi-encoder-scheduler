@@ -1,0 +1,13 @@
+#!/bin/ash
+# Daily cron script to sync Long Island Nets home WRHU & HAWC broadcasts
+# Installed to /etc/periodic/daily/long-island-nets-sync by install.sh
+
+PHP_BIN="$(command -v php 2>/dev/null || command -v php84 2>/dev/null || true)"
+SCRIPT="/var/www/localhost/pi-encoder-scheduler/root/sync_long_island_nets.php"
+LOG_FILE="/var/log/long-island-nets-sync.log"
+
+if [ -z "$PHP_BIN" ] || [ ! -f "$SCRIPT" ]; then
+    exit 0
+fi
+
+"$PHP_BIN" "$SCRIPT" >> "$LOG_FILE" 2>&1

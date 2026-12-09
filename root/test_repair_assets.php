@@ -71,6 +71,7 @@ function removeDirRecursive(string $dir): void
 }
 
 $graphicsDir = __DIR__ . '/assets/hofstra_sports';
+$linGraphicsDir = __DIR__ . '/assets/long_island_nets';
 $uploadsDir = makeTempDir();
 $cacheDir = $uploadsDir . DIRECTORY_SEPARATOR . 'cache';
 mkdir($cacheDir, 0777, true);
@@ -90,6 +91,11 @@ try {
     $pdo->exec("INSERT INTO assets (filename_disk, filename_original, display_name, mime_type, md5_hash, uploaded_by, size_bytes)
                 VALUES ('asset_missing_baseball.png', 'hofstra_baseball.png', '', 'application/octet-stream', '', NULL, NULL)");
     $baseballId = (int) $pdo->lastInsertId();
+
+    // 2b. Missing Long Island Nets graphic on disk (system-imported) -> auto-restore from bundled PNG
+    $pdo->exec("INSERT INTO assets (filename_disk, filename_original, display_name, mime_type, md5_hash, uploaded_by, size_bytes)
+                VALUES ('asset_missing_lin.png', 'long_island_nets_wrhu.png', 'Long Island Nets - Powered by WRHU', 'image/png', '', NULL, NULL)");
+    $linAssetId = (int) $pdo->lastInsertId();
 
     // 3. Valid custom PNG with wrong mime_type, empty display_name, wrong size_bytes
     $customDisk = 'asset_custom_logo.png';
@@ -115,11 +121,12 @@ try {
         'uploads_dir' => $uploadsDir,
         'cache_dir' => $cacheDir,
         'hofstra_graphics_dir' => $graphicsDir,
+        'long_island_nets_graphics_dir' => $linGraphicsDir,
         'dry_run' => true,
     ]);
     $dryRes = $dryRepairer->repairAll();
-    assertSame(5, $dryRes['scanned'], 'Dry-run scans all 5 assets');
-    assertSame(2, $dryRes['repaired_files'], 'Dry-run detects 2 repairable Hofstra files');
+    assertSame(6, $dryRes['scanned'], 'Dry-run scans all 6 assets');
+    assertSame(3, $dryRes['repaired_files'], 'Dry-run detects 3 repairable bundled files');
     assertSame(1, $dryRes['missing_files'], 'Dry-run detects 1 unrecoverable missing file');
     assertSame(1, $dryRes['corrupt_files'], 'Dry-run detects 1 unrecoverable corrupt file');
     assertSame('oldbadmd5', $pdo->query("SELECT md5_hash FROM assets WHERE id = $wbbId")->fetchColumn(), 'Dry-run leaves DB untouched');
@@ -131,12 +138,13 @@ try {
         'uploads_dir' => $uploadsDir,
         'cache_dir' => $cacheDir,
         'hofstra_graphics_dir' => $graphicsDir,
+        'long_island_nets_graphics_dir' => $linGraphicsDir,
     ]);
     $res = $repairer->repairAll();
 
-    assertSame(5, $res['scanned'], 'Real run scans all 5 assets');
-    assertSame(2, $res['repaired_files'], 'Real run repairs/restores both Hofstra files');
-    assertSame(3, $res['repaired_metadata'], 'Real run updates metadata for all 3 valid/restored assets');
+    assertSame(6, $res['scanned'], 'Real run scans all 6 assets');
+    assertSame(3, $res['repaired_files'], 'Real run repairs/restores all 3 bundled files');
+    assertSame(4, $res['repaired_metadata'], 'Real run updates metadata for all 4 valid/restored assets');
     assertSame(1, $res['missing_files'], 'Real run reports 1 missing custom file');
     assertSame(1, $res['corrupt_files'], 'Real run reports 1 corrupt custom file');
     assertTrue(!is_file($cacheDir . DIRECTORY_SEPARATOR . 'oldbadmd5_1080p.jpg'), 'Stale cache removed');
@@ -152,12 +160,16 @@ try {
     assertSame('hofstra_baseball.png', $bbRow['display_name'], 'Empty display_name populated from filename_original');
     assertTrue(is_file($uploadsDir . DIRECTORY_SEPARATOR . 'asset_missing_baseball.png'), 'Missing baseball file restored on disk');
 
+    $linRow = $pdo->query("SELECT * FROM assets WHERE id = $linAssetId")->fetch(PDO::FETCH_ASSOC);
+    assertSame(md5_file($linGraphicsDir . DIRECTORY_SEPARATOR . 'long_island_nets_wrhu.png'), $linRow['md5_hash'], 'LIN md5_hash repaired');
+    assertTrue(is_file($uploadsDir . DIRECTORY_SEPARATOR . 'asset_missing_lin.png'), 'Missing LIN file restored on disk');
+
     $customRow = $pdo->query("SELECT * FROM assets WHERE id = $customId")->fetch(PDO::FETCH_ASSOC);
     assertSame('image/png', $customRow['mime_type'], 'Custom PNG mime_type corrected');
     assertSame('custom_wrestling.png', $customRow['display_name'], 'Custom empty display_name filled');
 
     if (function_exists('imagecreatetruecolor')) {
-        assertSame(3, $res['generated_previews'], 'GD generated 3 cached 1080p JPEG previews');
+        assertSame(4, $res['generated_previews'], 'GD generated 4 cached 1080p JPEG previews');
         $wbbCache = $cacheDir . DIRECTORY_SEPARATOR . $expectedWbbMd5 . '_1080p.jpg';
         $info = getimagesize($wbbCache);
         assertTrue($info !== false && $info[0] === 1920 && $info[1] === 1080, 'Generated preview cache is 1920x1080 JPEG');
@@ -168,7 +180,7 @@ try {
     assertSame(0, $res2['repaired_files'], 'Second run performs 0 file repairs');
     assertSame(0, $res2['repaired_metadata'], 'Second run performs 0 metadata repairs');
     assertSame(0, $res2['generated_previews'], 'Second run performs 0 preview regenerations');
-    assertSame(3, $res2['ok'], 'All 3 valid assets pass cleanly on second run');
+    assertSame(4, $res2['ok'], 'All 4 valid assets pass cleanly on second run');
     echo "[PASS] Real repair run, cache generation, and idempotent second run.\n";
 
     echo "\nALL ASSET REPAIR TESTS PASSED.\n";

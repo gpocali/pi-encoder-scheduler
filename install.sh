@@ -61,6 +61,13 @@ if [ -f "$SCRIPT_DIR/etc/periodic/daily/islanders-sync" ]; then
     chmod 755 /etc/periodic/daily/islanders-sync
 fi
 
+if [ -f "$SCRIPT_DIR/etc/periodic/daily/long-island-nets-sync" ]; then
+    echo " Installing daily Long Island Nets sync cron job..."
+    mkdir -p /etc/periodic/daily
+    cp "$SCRIPT_DIR/etc/periodic/daily/long-island-nets-sync" /etc/periodic/daily/long-island-nets-sync
+    chmod 755 /etc/periodic/daily/long-island-nets-sync
+fi
+
 ### 3. Nginx Configuration ###
 echo " Configuring nginx..."
 

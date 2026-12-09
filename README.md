@@ -292,8 +292,21 @@ The `Event-Refactor` branch contains experimental features that were being devel
 - **Daily Cron (Alpine Linux):**
   `install.sh` installs `etc/periodic/daily/islanders-sync` to `/etc/periodic/daily/islanders-sync`, logging runs to `/var/log/islanders-sync.log`.
 
+### Daily Long Island Nets Broadcast Sync
+`root/sync_long_island_nets.php` queries the first-party NBA G League schedule API (`https://stats.gleague.nba.com/stats/scheduleleaguev2?LeagueID=20&Season=...`) for Long Island Nets home games at Nassau Veterans Memorial Coliseum, and creates/updates/deletes **Low priority (`1`)** multi-tag events assigned to both `WRHU` and `HAWC`.
+
+- **Timing & Asset:** Events start **15 minutes before** scheduled tipoff, run for **2.5 hours (150 minutes)**, use full team names in `[Visiting Team] @ [Home Team]` format (e.g., `Westchester Knicks @ Long Island Nets`), and auto-import the 1920×1080 graphic `root/assets/long_island_nets/long_island_nets_wrhu.png` into `/uploads/` and `assets` (tagged to `WRHU` and `HAWC`). To regenerate the graphic, run `python tools/generate_lin_graphic.py`.
+- **Venue Filtering & Lifecycle:** Excludes away games and non-Nassau Coliseum home sites (such as Place Bell) by default (`--all-home-venues` overrides), adopts pre-existing matching entries, updates rescheduled games in place, and deletes future games that are cancelled, postponed, TBD, relocated, or removed from the schedule.
+- **Manual Run / Dry Run:**
+  ```bash
+  php root/sync_long_island_nets.php --dry-run
+  php root/sync_long_island_nets.php
+  ```
+- **Daily Cron (Alpine Linux):**
+  `install.sh` installs `etc/periodic/daily/long-island-nets-sync` to `/etc/periodic/daily/long-island-nets-sync`, logging runs to `/var/log/long-island-nets-sync.log`.
+
 ### Asset Scan & Preview Repair
-`root/repair_assets.php` scans all entries in `assets`, restores missing/corrupted Hofstra graphics, fixes file permissions (`0664` / `nginx:nginx`), repairs `mime_type`, `size_bytes`, `md5_hash`, and empty `display_name` metadata, and pre-generates missing 1920×1080 JPEG snapshots in `/uploads/cache/`.
+`root/repair_assets.php` scans all entries in `assets`, restores missing/corrupted Hofstra and Long Island Nets bundled graphics, fixes file permissions (`0664` / `nginx:nginx`), repairs `mime_type`, `size_bytes`, `md5_hash`, and empty `display_name` metadata, and pre-generates missing 1920×1080 JPEG snapshots in `/uploads/cache/`.
 
 - `install.sh` automatically runs `root/repair_assets.php` during setup/updates when `/etc/scheduler/db_info.conf` exists.
 - Manual usage:
