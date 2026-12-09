@@ -279,6 +279,19 @@ The `Event-Refactor` branch contains experimental features that were being devel
 - **Sport Durations & Graphics:**
   Configured in `root/includes/hofstra_sports_config.php`. Graphics are auto-imported into `/uploads/` and `assets` with MD5 deduplication. To regenerate the 1920×1080 PNG graphics, run `python tools/generate_sports_graphics.py`.
 
+### Daily NY Islanders Broadcast Sync
+`root/sync_islanders.php` queries the NHL club schedule API (`https://api-web.nhle.com/v1/club-schedule-season/NYI/now`) for all preseason, regular season, and playoff games, and creates/updates/deletes **High priority (`2`)** multi-tag events assigned to both `WRHU` and `SPEV`.
+
+- **Timing & Asset:** Events start **15 minutes before** scheduled puck drop, run for **3.5 hours (210 minutes)**, use full team names in `[Visiting Team] @ [Home Team]` format (e.g., `New York Islanders @ Carolina Hurricanes`), and always assign the `Islanders-Powered-By-WRHU.jpg` asset.
+- **Adopting Existing Entries:** Pre-existing season entries (such as `Islanders@CAR` or `NYR@Islanders` on `WRHU`/`SPEV`) are automatically matched, renamed to full team names, updated to the 15-minute pregame start, 3.5-hour duration, High priority, and `Islanders-Powered-By-WRHU.jpg` graphic, and tracked in `external_event_sync`.
+- **Manual Run / Dry Run:**
+  ```bash
+  php root/sync_islanders.php --dry-run
+  php root/sync_islanders.php
+  ```
+- **Daily Cron (Alpine Linux):**
+  `install.sh` installs `etc/periodic/daily/islanders-sync` to `/etc/periodic/daily/islanders-sync`, logging runs to `/var/log/islanders-sync.log`.
+
 ### Asset Scan & Preview Repair
 `root/repair_assets.php` scans all entries in `assets`, restores missing/corrupted Hofstra graphics, fixes file permissions (`0664` / `nginx:nginx`), repairs `mime_type`, `size_bytes`, `md5_hash`, and empty `display_name` metadata, and pre-generates missing 1920×1080 JPEG snapshots in `/uploads/cache/`.
 

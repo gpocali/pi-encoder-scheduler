@@ -54,6 +54,13 @@ if [ -f "$SCRIPT_DIR/etc/periodic/daily/hofstra-sports-sync" ]; then
     chmod 755 /etc/periodic/daily/hofstra-sports-sync
 fi
 
+if [ -f "$SCRIPT_DIR/etc/periodic/daily/islanders-sync" ]; then
+    echo " Installing daily NY Islanders sync cron job..."
+    mkdir -p /etc/periodic/daily
+    cp "$SCRIPT_DIR/etc/periodic/daily/islanders-sync" /etc/periodic/daily/islanders-sync
+    chmod 755 /etc/periodic/daily/islanders-sync
+fi
+
 ### 3. Nginx Configuration ###
 echo " Configuring nginx..."
 
