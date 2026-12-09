@@ -323,6 +323,12 @@ class HofstraSportsSync
             }
         }
 
+        // Validate PNG signature so corrupted checkouts (e.g., CRLF/LF mangling) fail loudly instead of importing broken images
+        $header = @file_get_contents($sourcePath, false, null, 0, 8);
+        if ($header !== "\x89PNG\r\n\x1a\n") {
+            throw new RuntimeException("Source graphic is not a valid PNG (corrupted header): $sourcePath");
+        }
+
         $md5 = md5_file($sourcePath);
         if ($md5 === false) {
             throw new RuntimeException("Failed computing MD5 for $sourcePath");
@@ -360,6 +366,63 @@ class HofstraSportsSync
             return ['asset_id' => $assetId, 'imported' => false];
         }
 
+        $originalName = basename($sourcePath);
+        $displayName = $sport['display_name'] ?? $originalName;
+        $mimeType = 'image/png';
+
+        // Repair in-place if a system-imported asset with the same filename_original already exists (e.g., corrupted checkout replaced)
+        $stmtByOrig = $this->pdo->prepare(
+            "SELECT id, filename_disk, md5_hash FROM assets WHERE filename_original = ? AND uploaded_by IS NULL LIMIT 1"
+        );
+        $stmtByOrig->execute([$originalName]);
+        $repairRow = $stmtByOrig->fetch(PDO::FETCH_ASSOC);
+
+        if ($repairRow !== false) {
+            $assetId = (int) $repairRow['id'];
+            if ($dryRun) {
+                $this->assetCache[$md5] = $assetId;
+                return ['asset_id' => $assetId, 'imported' => true];
+            }
+
+            $uploadsClean = rtrim($uploadsDir, '/\\');
+            if (!is_dir($uploadsClean) && !mkdir($uploadsClean, 0775, true) && !is_dir($uploadsClean)) {
+                throw new RuntimeException("Failed to create uploads directory: $uploadsClean");
+            }
+            $destPath = $uploadsClean . DIRECTORY_SEPARATOR . $repairRow['filename_disk'];
+            if (!copy($sourcePath, $destPath)) {
+                throw new RuntimeException("Failed repairing asset file $destPath");
+            }
+            $this->setUploadPermissions($destPath);
+
+            $sizeBytes = filesize($destPath);
+            $oldMd5 = (string) ($repairRow['md5_hash'] ?? '');
+            if ($oldMd5 !== '') {
+                $staleCache = $uploadsClean . DIRECTORY_SEPARATOR . 'cache' . DIRECTORY_SEPARATOR . $oldMd5 . '_1080p.jpg';
+                if (is_file($staleCache)) {
+                    @unlink($staleCache);
+                }
+            }
+
+            try {
+                $stmtUpd = $this->pdo->prepare(
+                    "UPDATE assets SET display_name = ?, mime_type = ?, md5_hash = ?, size_bytes = ? WHERE id = ?"
+                );
+                $stmtUpd->execute([$displayName, $mimeType, $md5, $sizeBytes, $assetId]);
+            } catch (PDOException $e) {
+                if (stripos($e->getMessage(), 'display_name') === false) {
+                    throw $e;
+                }
+                $stmtUpd = $this->pdo->prepare(
+                    "UPDATE assets SET mime_type = ?, md5_hash = ?, size_bytes = ? WHERE id = ?"
+                );
+                $stmtUpd->execute([$mimeType, $md5, $sizeBytes, $assetId]);
+            }
+
+            $this->assetCache[$md5] = $assetId;
+            $this->ensureAssetTags($assetId, $tagIds);
+            return ['asset_id' => $assetId, 'imported' => true];
+        }
+
         if ($dryRun) {
             $this->assetCache[$md5] = 0;
             return ['asset_id' => 0, 'imported' => true];
@@ -370,7 +433,6 @@ class HofstraSportsSync
             throw new RuntimeException("Failed to create uploads directory: $uploadsClean");
         }
 
-        $originalName = basename($sourcePath);
         $safeOriginal = preg_replace('/[^a-zA-Z0-9\._-]/', '', $originalName);
         $diskName = uniqid('asset_', true) . '_' . $safeOriginal;
         $destPath = $uploadsClean . DIRECTORY_SEPARATOR . $diskName;
@@ -381,8 +443,6 @@ class HofstraSportsSync
         $this->setUploadPermissions($destPath);
 
         $sizeBytes = filesize($destPath);
-        $mimeType = 'image/png';
-        $displayName = $sport['display_name'] ?? $originalName;
 
         try {
             $stmtIns = $this->pdo->prepare(

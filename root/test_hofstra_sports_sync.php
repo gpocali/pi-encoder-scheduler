@@ -148,6 +148,13 @@ try {
     $adoptedEventId = (int) $pdo->lastInsertId();
     $pdo->exec("INSERT INTO event_tags (event_id, tag_id) VALUES ($adoptedEventId, 2)");
 
+    // Pre-insert a corrupted system-imported asset for hofstra_baseball.png to verify in-place repair
+    $corruptDisk = 'asset_corrupt_hofstra_baseball.png';
+    file_put_contents($uploadsDir . DIRECTORY_SEPARATOR . $corruptDisk, "corrupted-png-bytes");
+    $pdo->exec("INSERT INTO assets (filename_disk, filename_original, display_name, mime_type, md5_hash, uploaded_by, size_bytes)
+                VALUES ('$corruptDisk', 'hofstra_baseball.png', 'Hofstra Baseball', 'image/png', 'deadbeefdeadbeefdeadbeefdeadbeef', NULL, 19)");
+    $repairedBaseballAssetId = (int) $pdo->lastInsertId();
+
     $initialDays = [
         [
             'date' => '2026-12-08T00:00:00',
@@ -252,7 +259,11 @@ try {
 
     // Verify all 20 sport graphics exist in assets and are tagged to both WRHU (1) and HAWC (2)
     $importedCount = (int) $pdo->query("SELECT COUNT(*) FROM assets WHERE filename_original LIKE 'hofstra_%'")->fetchColumn();
-    assertSame(count($config['sports']), $importedCount, 'All 20 Hofstra sport graphics exist in assets table');
+    assertSame(count($config['sports']), $importedCount, 'All 20 Hofstra sport graphics exist in assets table (no duplicate after repair)');
+    $repairedRow = $pdo->query("SELECT * FROM assets WHERE id = $repairedBaseballAssetId")->fetch(PDO::FETCH_ASSOC);
+    assertSame(md5_file($graphicsDir . '/hofstra_baseball.png'), $repairedRow['md5_hash'], 'Corrupted baseball asset md5_hash repaired in place');
+    assertSame(filesize($graphicsDir . '/hofstra_baseball.png'), (int) $repairedRow['size_bytes'], 'Corrupted baseball asset size_bytes repaired in place');
+    assertSame("\x89PNG\r\n\x1a\n", file_get_contents($uploadsDir . DIRECTORY_SEPARATOR . $repairedRow['filename_disk'], false, null, 0, 8), 'Repaired baseball asset file on disk has valid PNG header');
     $tagPairs = (int) $pdo->query("SELECT COUNT(*) FROM asset_tags at JOIN assets a ON a.id = at.asset_id WHERE a.filename_original LIKE 'hofstra_%' AND at.tag_id IN (1, 2)")->fetchColumn();
     assertSame(count($config['sports']) * 2, $tagPairs, 'All 20 Hofstra sport graphics are linked to WRHU and HAWC');
 

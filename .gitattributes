@@ -1,2 +1,16 @@
 # Auto detect text files and perform LF normalization
-* text eol=lf
+* text=auto eol=lf
+
+# Explicitly mark binary assets so Git never alters line endings in media files
+*.png binary -eol
+*.jpg binary -eol
+*.jpeg binary -eol
+*.gif binary -eol
+*.webp binary -eol
+*.ico binary -eol
+*.mp4 binary -eol
+*.webm binary -eol
+*.woff binary -eol
+*.woff2 binary -eol
+*.ttf binary -eol
+*.otf binary -eol
