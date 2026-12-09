@@ -4,6 +4,8 @@
 
 set -e  # Exit on error
 
+PHP_VERSION="84"
+
 echo "=== pi-encoder-scheduler Installation/Update ==="
 
 ### 1. Package Installation (idempotent) ###
@@ -12,21 +14,36 @@ apk add --no-cache \
     nginx \
     certbot \
     certbot-nginx \
-    php84-fpm \
-    php84-pdo_mysql \
-    php84-mbstring \
-    php84-json \
-    php84-session \
-    php84-pdo \
+    "php${PHP_VERSION}-fpm" \
+    "php${PHP_VERSION}-pdo_mysql" \
+    "php${PHP_VERSION}-mbstring" \
+    "php${PHP_VERSION}-json" \
+    "php${PHP_VERSION}-session" \
+    "php${PHP_VERSION}-pdo" \
     tailscale \
     mariadb \
     mariadb-client \
     rrdtool \
     screen \
-    php84-gd \
-    php84-cli \
-    php84-curl \
-    php84-openssl
+    "php${PHP_VERSION}-gd" \
+    "php${PHP_VERSION}-cli" \
+    "php${PHP_VERSION}-curl" \
+    "php${PHP_VERSION}-openssl"
+
+# Symlink unversioned php CLI to the configured PHP version (e.g. /usr/bin/php -> /usr/bin/php84)
+PHP_VERSIONED_BIN="$(command -v "php${PHP_VERSION}" 2>/dev/null || true)"
+PHP_LINK=""
+if [ -n "$PHP_VERSIONED_BIN" ]; then
+    PHP_LINK="$(dirname "$PHP_VERSIONED_BIN")/php"
+    if [ -L "$PHP_LINK" ] || [ ! -e "$PHP_LINK" ]; then
+        ln -sfn "$PHP_VERSIONED_BIN" "$PHP_LINK"
+        echo " Linked $PHP_LINK -> $PHP_VERSIONED_BIN"
+    else
+        echo " WARNING: $PHP_LINK already exists and is not a symlink; skipping symlink creation."
+    fi
+else
+    echo " WARNING: php${PHP_VERSION} binary not found; skipping php symlink creation."
+fi
 
 SCRIPT_DIR=$(dirname "$0")
 
@@ -34,7 +51,7 @@ SCRIPT_DIR=$(dirname "$0")
 echo " Registering services..."
 rc-update add tailscale default    2>/dev/null || true
 rc-update add nginx default        2>/dev/null || true
-rc-update add php-fpm84 default    2>/dev/null || true
+rc-update add "php-fpm${PHP_VERSION}" default    2>/dev/null || true
 rc-update add mariadb default      2>/dev/null || true
 
 mkdir -p /etc/scheduler/data
@@ -160,8 +177,8 @@ else
     /etc/init.d/nginx start 2>/dev/null || true
 fi
 
-if ! /etc/init.d/php-fpm84 status >/dev/null 2>&1; then
-    /etc/init.d/php-fpm84 start 2>/dev/null || true
+if ! "/etc/init.d/php-fpm${PHP_VERSION}" status >/dev/null 2>&1; then
+    "/etc/init.d/php-fpm${PHP_VERSION}" start 2>/dev/null || true
 fi
 
 STATS_WAS_RUNNING=0
@@ -251,7 +268,7 @@ fi
 
 ### 10. Asset Scan & Preview Repair ###
 echo " Scanning and repairing assets..."
-PHP_BIN="$(command -v php 2>/dev/null || command -v php84 2>/dev/null || true)"
+PHP_BIN="$(command -v php 2>/dev/null || command -v "php${PHP_VERSION}" 2>/dev/null || true)"
 if [ -n "$PHP_BIN" ] && [ -f "$SCRIPT_DIR/root/repair_assets.php" ] && [ -f /etc/scheduler/db_info.conf ]; then
     "$PHP_BIN" "$SCRIPT_DIR/root/repair_assets.php" || \
         echo " Warning: Asset repair check encountered an error (is the database initialized?)."
@@ -265,7 +282,8 @@ echo "=== Installation/Update Complete ==="
 echo ""
 echo " Services configured:"
 echo "   - Nginx: /etc/nginx/http.d/default.conf"
-echo "   - PHP-FPM: php84-fpm"
+echo "   - PHP-FPM: php${PHP_VERSION}-fpm"
+echo "   - PHP CLI: ${PHP_LINK:-/usr/bin/php} -> ${PHP_VERSIONED_BIN:-php${PHP_VERSION}}"
 echo "   - MariaDB: /var/lib/mysql"
 echo "   - Stats Poller: /etc/init.d/stats"
 echo "   - Stats Data: /etc/scheduler/data"
