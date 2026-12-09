@@ -495,7 +495,7 @@ $selected_end = !empty($_POST['export_end']) ? $_POST['export_end'] : $default_e
                     <label for="import_json">JSON Data</label>
                     <textarea id="import_json" name="import_json" rows="10" 
                               style="width:100%; padding:10px; background:#2c2c2c; border:1px solid #333; color:#fff; border-radius:4px; font-family:monospace; font-size:12px;"
-                              placeholder='[{"event_name": "Show Name", "start_time": "2025-01-01 10:00:00", "end_time": "2025-01-01 11:00:00", "asset_id": 1, "tag_ids": [1, 2], "priority": 1}]'></textarea>
+                              placeholder='[{"event_name": "Show Name", "start_time": "2025-01-01 10:00:00", "end_time": "2025-01-01 11:00:00", "asset_id": 1, "tag_ids": [1, 2], "priority": 2}]'></textarea>
                 </div>
                 
                 <div style="display:flex; gap:10px; align-items:center; margin-bottom:15px;">
@@ -534,7 +534,7 @@ $example_json = [
         "end_time" => "2025-06-01 10:00:00",
         "asset_id" => 5,
         "tag_ids" => [1, 2],
-        "priority" => 1,
+        "priority" => 2,
         "parent_event_id" => null
     ],
     [
@@ -556,7 +556,7 @@ echo json_encode($example_json, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
                 - <code>start_time</code> / <code>end_time</code>: DateTime in format "Y-m-d H:i:s" (required)<br>
                 - <code>asset_id</code>: ID of the asset to play (required, must exist)<br>
                 - <code>tag_ids</code>: Array of tag IDs to associate (optional)<br>
-                - <code>priority</code>: Priority level (optional, defaults to 0)<br>
+                - <code>priority</code>: Priority level — <code>0</code> = Normal (default), <code>1</code> = Low, <code>2</code> = Medium, <code>3</code> = High (optional, defaults to 0)<br>
                 - <code>parent_event_id</code>: For series events (optional)
             </p>
         </div>

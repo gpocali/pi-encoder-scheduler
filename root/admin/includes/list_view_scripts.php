@@ -394,7 +394,7 @@
         }
 
         function getPrioClass(prioClass) {
-            if (prioClass === 'p-2' || prioClass === 'p-1' || prioClass === 'p-0') {
+            if (prioClass === 'p-3' || prioClass === 'p-2' || prioClass === 'p-1' || prioClass === 'p-0') {
                 return prioClass;
             }
             return 'p-0';

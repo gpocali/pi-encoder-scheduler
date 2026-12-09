@@ -164,7 +164,7 @@ class HofstraSportsSync
         $tzLocal = new DateTimeZone($this->config['timezone'] ?? 'America/New_York');
         $tzUtc = new DateTimeZone('UTC');
         $pregame = $pregameMinutes ?? (int) ($this->config['default_pregame_minutes'] ?? 0);
-        $priority = (int) ($this->config['priority'] ?? 1);
+        $priority = (int) ($this->config['priority'] ?? 2);
 
         $desired = [];
         $cancelledOrUnbroadcastIds = [];

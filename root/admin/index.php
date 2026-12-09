@@ -76,18 +76,9 @@ function buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter
         }
 
         $prio = (int) ($s['priority'] ?? 0);
-        $prio_label = 'Normal';
-        $prio_class = 'p-0';
-        if ($prio === 2) {
-            $prio_label = 'High';
-            $prio_class = 'p-2';
-        } elseif ($prio === 1) {
-            $prio_label = 'Medium';
-            $prio_class = 'p-1';
-        } elseif ($prio === -1) {
-            $prio_label = 'None';
-            $prio_class = 'p-0';
-        }
+        $prio_meta = ScheduleLogic::getPriorityMeta($prio);
+        $prio_label = $prio_meta['label'];
+        $prio_class = $prio_meta['class'];
 
         $tag_names = (string) ($s['tag_names'] ?? '');
         $tags_csv = implode(',', array_filter(array_map('trim', explode(',', $tag_names)), function ($v) {
@@ -151,18 +142,9 @@ function buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter
         $end_display = $end_local->format($end_fmt);
 
         $prio = (int) ($e['priority'] ?? 0);
-        $prio_label = 'Normal';
-        $prio_class = 'p-0';
-        if ($prio === 2) {
-            $prio_label = 'High';
-            $prio_class = 'p-2';
-        } elseif ($prio === 1) {
-            $prio_label = 'Medium';
-            $prio_class = 'p-1';
-        } elseif ($prio === -1) {
-            $prio_label = 'None';
-            $prio_class = 'p-0';
-        }
+        $prio_meta = ScheduleLogic::getPriorityMeta($prio);
+        $prio_label = $prio_meta['label'];
+        $prio_class = $prio_meta['class'];
 
         if (isset($e['tag_names']) && $e['tag_names'] !== '') {
             $tag_names = (string) $e['tag_names'];
@@ -1226,7 +1208,7 @@ if ($view == 'list') {
                                 <div style="font-weight:bold; font-size:1.1em;">
                                     <?php echo $start . ' - ' . $end; ?>
                                     <?php echo $status_label; ?>
-                                    <?php if ($ev['priority'] == 2): ?>
+                                    <?php if ((int) $ev['priority'] >= ScheduleLogic::PRIORITY_HIGH): ?>
                                         <span class="badge badge-live" style="margin-left:10px; font-size:0.7em;">HIGH PRIORITY</span>
                                     <?php endif; ?>
                                     <?php if (!empty($ev['is_modified'])): ?>

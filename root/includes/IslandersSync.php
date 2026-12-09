@@ -300,7 +300,7 @@ class IslandersSync
 
         $pregame = $pregameMinutes ?? (int) ($this->config['pregame_minutes'] ?? 15);
         $duration = $durationMinutes ?? (int) ($this->config['duration_minutes'] ?? 210);
-        $prio = $priority ?? (int) ($this->config['priority'] ?? 2);
+        $prio = $priority ?? (int) ($this->config['priority'] ?? 3);
         $allowedTypes = array_map('intval', $allowedGameTypes ?? ($this->config['game_types'] ?? [1, 2, 3]));
         $tags = array_values($this->config['tags'] ?? ['WRHU', 'SPEV']);
         $sportKey = (string) ($this->config['sport_key'] ?? 'nhl_islanders');
@@ -515,7 +515,7 @@ class IslandersSync
      *   - create_missing_tags (bool, default false)
      *   - pregame_minutes (int, default 15)
      *   - duration_minutes (int, default 210)
-     *   - priority (int, default 2)
+     *   - priority (int, default 3)
      *   - asset_name (string, default 'Islanders-Powered-By-WRHU.jpg')
      *   - asset_id (int|null, optional override)
      *   - game_types (int[], default [1, 2, 3])
@@ -535,7 +535,7 @@ class IslandersSync
             : (int) ($this->config['duration_minutes'] ?? 210);
         $priority = isset($options['priority'])
             ? (int) $options['priority']
-            : (int) ($this->config['priority'] ?? 2);
+            : (int) ($this->config['priority'] ?? 3);
         $assetName = (string) ($options['asset_name'] ?? ($this->config['asset_filename'] ?? 'Islanders-Powered-By-WRHU.jpg'));
         $assetIdOverride = isset($options['asset_id']) ? (int) $options['asset_id'] : null;
         $gameTypes = $options['game_types'] ?? ($this->config['game_types'] ?? [1, 2, 3]);

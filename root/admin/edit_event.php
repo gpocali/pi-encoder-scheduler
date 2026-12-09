@@ -288,6 +288,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['action']) && $_POST['a
     $start_time_val = $_POST['start_time'] ?? '';
     $end_time_val = $_POST['end_time'] ?? '';
     $priority = (int) ($_POST['priority'] ?? 0);
+    if (!in_array($priority, [0, 1, 2, 3], true)) {
+        $priority = 0;
+    }
     $asset_id = (int) ($_POST['existing_asset_id'] ?? 0);
     $update_scope = $_POST['update_scope'] ?? 'future'; // Default to future (safe split) logic
 

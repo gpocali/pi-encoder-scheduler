@@ -1,8 +1,12 @@
 <?php
 require_once 'ScheduleLogic.php';
 
-function runTest($name, $events, $expectedCount)
+$passCount = 0;
+$failCount = 0;
+
+function runTest($name, $events, $expectedCount, ?array $expectedSegments = null)
 {
+    global $passCount, $failCount;
     echo "Running Test: $name\n";
     $resolved = ScheduleLogic::resolveSchedule($events);
 
@@ -13,9 +17,28 @@ function runTest($name, $events, $expectedCount)
         echo "  [{$r['priority']}] {$r['start_time']} - {$r['end_time']} ({$r['event_name']})\n";
     }
 
-    if (count($resolved) == $expectedCount) {
+    $ok = (count($resolved) === $expectedCount);
+    if ($ok && $expectedSegments !== null) {
+        foreach ($expectedSegments as $idx => $exp) {
+            $actual = $resolved[$idx] ?? null;
+            if (
+                !$actual ||
+                (int) $actual['priority'] !== $exp['priority'] ||
+                $actual['start_time'] !== $exp['start_time'] ||
+                $actual['end_time'] !== $exp['end_time']
+            ) {
+                $ok = false;
+                echo "  Mismatch at segment $idx\n";
+                break;
+            }
+        }
+    }
+
+    if ($ok) {
+        $passCount++;
         echo "PASS\n";
     } else {
+        $failCount++;
         echo "FAIL (Expected $expectedCount)\n";
     }
     echo "------------------------------------------------\n";
@@ -94,4 +117,64 @@ $events8 = [
 // On tag 2: Low (10-12) -> 1 segment
 // Total resolved across tags: 3 segments
 runTest('Multi-tag Resolution', $events8, 3);
+
+// Scenario 9: Low Preempts Normal, Yields to Medium
+$events9 = [
+    ['id' => 1, 'tag_id' => 1, 'event_name' => 'Normal', 'priority' => ScheduleLogic::PRIORITY_NORMAL, 'start_time' => '2025-01-01 10:00:00', 'end_time' => '2025-01-01 14:00:00'],
+    ['id' => 2, 'tag_id' => 1, 'event_name' => 'Low', 'priority' => ScheduleLogic::PRIORITY_LOW, 'start_time' => '2025-01-01 11:00:00', 'end_time' => '2025-01-01 13:00:00'],
+    ['id' => 3, 'tag_id' => 1, 'event_name' => 'Medium', 'priority' => ScheduleLogic::PRIORITY_MEDIUM, 'start_time' => '2025-01-01 11:30:00', 'end_time' => '2025-01-01 12:30:00'],
+];
+runTest('Low Preempts Normal, Yields to Medium', $events9, 5, [
+    ['priority' => 0, 'start_time' => '2025-01-01 10:00:00', 'end_time' => '2025-01-01 11:00:00'],
+    ['priority' => 1, 'start_time' => '2025-01-01 11:00:00', 'end_time' => '2025-01-01 11:30:00'],
+    ['priority' => 2, 'start_time' => '2025-01-01 11:30:00', 'end_time' => '2025-01-01 12:30:00'],
+    ['priority' => 1, 'start_time' => '2025-01-01 12:30:00', 'end_time' => '2025-01-01 13:00:00'],
+    ['priority' => 0, 'start_time' => '2025-01-01 13:00:00', 'end_time' => '2025-01-01 14:00:00'],
+]);
+
+// Scenario 10: Full 4-Tier Preemption (0 < 1 < 2 < 3)
+$events10 = [
+    ['id' => 1, 'tag_id' => 1, 'event_name' => 'Normal', 'priority' => ScheduleLogic::PRIORITY_NORMAL, 'start_time' => '2025-01-01 10:00:00', 'end_time' => '2025-01-01 16:00:00'],
+    ['id' => 2, 'tag_id' => 1, 'event_name' => 'Low', 'priority' => ScheduleLogic::PRIORITY_LOW, 'start_time' => '2025-01-01 11:00:00', 'end_time' => '2025-01-01 15:00:00'],
+    ['id' => 3, 'tag_id' => 1, 'event_name' => 'Medium', 'priority' => ScheduleLogic::PRIORITY_MEDIUM, 'start_time' => '2025-01-01 12:00:00', 'end_time' => '2025-01-01 14:00:00'],
+    ['id' => 4, 'tag_id' => 1, 'event_name' => 'High', 'priority' => ScheduleLogic::PRIORITY_HIGH, 'start_time' => '2025-01-01 12:30:00', 'end_time' => '2025-01-01 13:30:00'],
+];
+runTest('Full 4-Tier Preemption (0 < 1 < 2 < 3)', $events10, 7, [
+    ['priority' => 0, 'start_time' => '2025-01-01 10:00:00', 'end_time' => '2025-01-01 11:00:00'],
+    ['priority' => 1, 'start_time' => '2025-01-01 11:00:00', 'end_time' => '2025-01-01 12:00:00'],
+    ['priority' => 2, 'start_time' => '2025-01-01 12:00:00', 'end_time' => '2025-01-01 12:30:00'],
+    ['priority' => 3, 'start_time' => '2025-01-01 12:30:00', 'end_time' => '2025-01-01 13:30:00'],
+    ['priority' => 2, 'start_time' => '2025-01-01 13:30:00', 'end_time' => '2025-01-01 14:00:00'],
+    ['priority' => 1, 'start_time' => '2025-01-01 14:00:00', 'end_time' => '2025-01-01 15:00:00'],
+    ['priority' => 0, 'start_time' => '2025-01-01 15:00:00', 'end_time' => '2025-01-01 16:00:00'],
+]);
+
+// Priority Metadata Checks
+echo "Running Test: ScheduleLogic::getPriorityMeta()\n";
+$expectedMeta = [
+    -1 => ['label' => 'None', 'class' => 'p-0'],
+    0 => ['label' => 'Normal', 'class' => 'p-0'],
+    1 => ['label' => 'Low', 'class' => 'p-1'],
+    2 => ['label' => 'Medium', 'class' => 'p-2'],
+    3 => ['label' => 'High', 'class' => 'p-3'],
+];
+$metaOk = true;
+foreach ($expectedMeta as $prioVal => $exp) {
+    $actual = ScheduleLogic::getPriorityMeta($prioVal);
+    if ($actual !== $exp) {
+        $metaOk = false;
+        echo "  FAIL for priority $prioVal: got " . json_encode($actual) . ", expected " . json_encode($exp) . "\n";
+    }
+}
+if ($metaOk) {
+    $passCount++;
+    echo "PASS\n";
+} else {
+    $failCount++;
+}
+echo "------------------------------------------------\n";
+echo "Summary: $passCount passed, $failCount failed\n";
+if ($failCount > 0) {
+    exit(1);
+}
 

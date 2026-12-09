@@ -248,6 +248,47 @@ try {
 
     echo "<h3>Migration (Round 7) completed successfully!</h3>";
 
+    echo "<h2>Starting Migration (Round 8 - Low Priority Preemption Tier)...</h2>";
+
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS schema_migrations (
+            migration_name VARCHAR(100) NOT NULL PRIMARY KEY,
+            applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        $stmt_mig_check = $pdo->prepare("SELECT 1 FROM schema_migrations WHERE migration_name = ?");
+        $stmt_mig_check->execute(['round8_low_priority_tier']);
+
+        if ($stmt_mig_check->fetchColumn()) {
+            echo "Migration 'round8_low_priority_tier' already applied; skipping priority shift.<br>";
+        } else {
+            $pdo->beginTransaction();
+            try {
+                $updatedEvents = $pdo->exec("UPDATE events
+                    SET priority = CASE priority WHEN 2 THEN 3 WHEN 1 THEN 2 ELSE priority END
+                    WHERE priority IN (1, 2)");
+                $updatedRecurring = $pdo->exec("UPDATE recurring_events
+                    SET priority = CASE priority WHEN 2 THEN 3 WHEN 1 THEN 2 ELSE priority END
+                    WHERE priority IN (1, 2)");
+
+                $stmt_mig_insert = $pdo->prepare("INSERT INTO schema_migrations (migration_name) VALUES (?)");
+                $stmt_mig_insert->execute(['round8_low_priority_tier']);
+
+                $pdo->commit();
+                echo "Shifted priorities (1->2, 2->3) for $updatedEvents events and $updatedRecurring recurring_events.<br>";
+            } catch (Exception $inner) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $inner;
+            }
+        }
+    } catch (Exception $e) {
+        echo "Error applying Round 8 migration: " . $e->getMessage() . "<br>";
+    }
+
+    echo "<h3>Migration (Round 8) completed successfully!</h3>";
+
 } catch (Exception $e) {
     echo "<h3>Fatal Error: " . $e->getMessage() . "</h3>";
 }

@@ -137,7 +137,10 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     $start_time_val = $_POST['start_time'];
     $end_time_val = $_POST['end_time'];
     $selected_tag_ids = $_POST['tag_ids'] ?? [];
-    $priority = (int) $_POST['priority'];
+    $priority = (int) ($_POST['priority'] ?? 0);
+    if (!in_array($priority, [0, 1, 2, 3], true)) {
+        $priority = 0;
+    }
     $asset_id = (int) $_POST['existing_asset_id'];
 
     // Recurrence

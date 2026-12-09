@@ -2,6 +2,35 @@
 
 class ScheduleLogic
 {
+    public const PRIORITY_NONE = -1;
+    public const PRIORITY_NORMAL = 0;
+    public const PRIORITY_LOW = 1;
+    public const PRIORITY_MEDIUM = 2;
+    public const PRIORITY_HIGH = 3;
+
+    /**
+     * Returns display label and CSS badge class for an event priority level.
+     *
+     * @param int $priority
+     * @return array{label: string, class: string}
+     */
+    public static function getPriorityMeta(int $priority): array
+    {
+        if ($priority >= self::PRIORITY_HIGH) {
+            return ['label' => 'High', 'class' => 'p-3'];
+        }
+        if ($priority === self::PRIORITY_MEDIUM) {
+            return ['label' => 'Medium', 'class' => 'p-2'];
+        }
+        if ($priority === self::PRIORITY_LOW) {
+            return ['label' => 'Low', 'class' => 'p-1'];
+        }
+        if ($priority < 0) {
+            return ['label' => 'None', 'class' => 'p-0'];
+        }
+        return ['label' => 'Normal', 'class' => 'p-0'];
+    }
+
     /**
      * Resolves schedule conflicts by priority.
      * 

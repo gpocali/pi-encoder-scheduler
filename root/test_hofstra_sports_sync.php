@@ -267,11 +267,11 @@ try {
     $tagPairs = (int) $pdo->query("SELECT COUNT(*) FROM asset_tags at JOIN assets a ON a.id = at.asset_id WHERE a.filename_original LIKE 'hofstra_%' AND at.tag_id IN (1, 2)")->fetchColumn();
     assertSame(count($config['sports']) * 2, $tagPairs, 'All 20 Hofstra sport graphics are linked to WRHU and HAWC');
 
-    // Verify 14489 UTC times (18:00 EST -> 23:00 UTC; 2h -> 01:00 UTC next day) and priority=1
+    // Verify 14489 UTC times (18:00 EST -> 23:00 UTC; 2h -> 01:00 UTC next day) and priority=2
     $row14489 = $pdo->query("SELECT e.* FROM events e JOIN external_event_sync s ON s.event_id = e.id WHERE s.external_id = '14489'")->fetch(PDO::FETCH_ASSOC);
     assertSame('2026-12-09 23:00:00', $row14489['start_time'], '14489 EST start converted to UTC');
     assertSame('2026-12-10 01:00:00', $row14489['end_time'], '14489 2-hour duration end UTC');
-    assertSame(1, (int) $row14489['priority'], '14489 priority is Medium (1)');
+    assertSame(2, (int) $row14489['priority'], '14489 priority is Medium (2)');
     assertSame(1, (int) $row14489['tag_id'], '14489 primary tag_id is WRHU (1)');
 
     // Verify 15001 EDT times (13:00 EDT -> 17:00 UTC; 2.5h -> 19:30 UTC)
@@ -282,8 +282,8 @@ try {
     // Verify adopted 14490 was updated to Medium priority and 2-hour duration
     $row14490 = $pdo->query("SELECT * FROM events WHERE id = $adoptedEventId")->fetch(PDO::FETCH_ASSOC);
     assertSame('2026-12-12 21:00:00', $row14490['end_time'], 'Adopted 14490 end time updated to 2 hours');
-    assertSame(1, (int) $row14490['priority'], 'Adopted 14490 priority updated to Medium (1)');
-    echo "[PASS] Initial sync, UTC EST/EDT conversion, priority=1, TBA skip, and adoption.\n";
+    assertSame(2, (int) $row14490['priority'], 'Adopted 14490 priority updated to Medium (2)');
+    echo "[PASS] Initial sync, UTC EST/EDT conversion, priority=2, TBA skip, and adoption.\n";
 
     // 4. Idempotency check (Run 2 with identical payload)
     $res2 = $sync1->sync(['months' => 2, 'graphics_dir' => $graphicsDir, 'uploads_dir' => $uploadsDir]);

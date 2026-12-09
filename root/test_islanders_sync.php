@@ -315,7 +315,7 @@ $carRow = $pdo->query("SELECT * FROM events WHERE id = $adoptCarId")->fetch(PDO:
 assertSame('New York Islanders @ Carolina Hurricanes', $carRow['event_name'], 'Islanders@CAR renamed to full team names');
 assertSame('2026-12-11 23:45:00', $carRow['start_time'], 'Islanders@CAR shifted 15 min earlier (EST)');
 assertSame('2026-12-12 03:15:00', $carRow['end_time'], 'Islanders@CAR duration set to 3.5 hours');
-assertSame(2, (int) $carRow['priority'], 'Islanders@CAR priority updated to High (2)');
+assertSame(3, (int) $carRow['priority'], 'Islanders@CAR priority updated to High (3)');
 assertSame($islandersAssetId, (int) $carRow['asset_id'], 'Islanders@CAR asset updated to Islanders-Powered-By-WRHU.jpg');
 $carTags = $pdo->query("SELECT tag_id FROM event_tags WHERE event_id = $adoptCarId ORDER BY tag_id ASC")->fetchAll(PDO::FETCH_COLUMN);
 assertSame([1, 3], array_map('intval', $carTags), 'Islanders@CAR tagged to WRHU and SPEV');

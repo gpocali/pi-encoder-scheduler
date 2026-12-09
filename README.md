@@ -234,7 +234,7 @@ The `Event-Refactor` branch contains experimental features that were being devel
 2. Navigate to "Create Event"
 3. Enter event name, select start/end times
 4. Choose asset and tags
-5. Set priority (higher = takes precedence)
+5. Set priority (`0` = Normal/Default, `1` = Low, `2` = Medium, `3` = High; higher = takes precedence)
 6. Submit
 
 ### Importing Events
@@ -252,7 +252,7 @@ The `Event-Refactor` branch contains experimental features that were being devel
     "end_time": "2025-06-01 10:00:00",
     "asset_id": 5,
     "tag_ids": [1, 2],
-    "priority": 1
+    "priority": 2
   },
   {
     "id": 12,
@@ -261,13 +261,13 @@ The `Event-Refactor` branch contains experimental features that were being devel
     "end_time": "2025-06-01 10:00:00",
     "asset_id": 5,
     "tag_ids": [1],
-    "priority": 2
+    "priority": 3
   }
 ]
 ```
 
 ### Daily Hofstra Sports Broadcast Sync
-`root/sync_hofstra_sports.php` queries the GoHofstra composite schedule (`https://gohofstra.com/services/responsive-calendar.ashx`) for games carrying `WRHU (88.7 FM)` / `WRHU (88.7FM)` (mapped to tag `WRHU`) or `WRHU (HAWC)` (mapped to tag `HAWC`), and creates/updates/deletes **Medium priority (`1`)** events with sport-specific durations and 1920×1080 graphics from `root/assets/hofstra_sports/`.
+`root/sync_hofstra_sports.php` queries the GoHofstra composite schedule (`https://gohofstra.com/services/responsive-calendar.ashx`) for games carrying `WRHU (88.7 FM)` / `WRHU (88.7FM)` (mapped to tag `WRHU`) or `WRHU (HAWC)` (mapped to tag `HAWC`), and creates/updates/deletes **Medium priority (`2`)** events with sport-specific durations and 1920×1080 graphics from `root/assets/hofstra_sports/`.
 
 - **Manual Run / Dry Run:**
   ```bash
@@ -280,7 +280,7 @@ The `Event-Refactor` branch contains experimental features that were being devel
   Configured in `root/includes/hofstra_sports_config.php`. Graphics are auto-imported into `/uploads/` and `assets` with MD5 deduplication. To regenerate the 1920×1080 PNG graphics, run `python tools/generate_sports_graphics.py`.
 
 ### Daily NY Islanders Broadcast Sync
-`root/sync_islanders.php` queries the NHL club schedule API (`https://api-web.nhle.com/v1/club-schedule-season/NYI/now`) for all preseason, regular season, and playoff games, and creates/updates/deletes **High priority (`2`)** multi-tag events assigned to both `WRHU` and `SPEV`.
+`root/sync_islanders.php` queries the NHL club schedule API (`https://api-web.nhle.com/v1/club-schedule-season/NYI/now`) for all preseason, regular season, and playoff games, and creates/updates/deletes **High priority (`3`)** multi-tag events assigned to both `WRHU` and `SPEV`.
 
 - **Timing & Asset:** Events start **15 minutes before** scheduled puck drop, run for **3.5 hours (210 minutes)**, use full team names in `[Visiting Team] @ [Home Team]` format (e.g., `New York Islanders @ Carolina Hurricanes`), and always assign the `Islanders-Powered-By-WRHU.jpg` asset.
 - **Adopting Existing Entries:** Pre-existing season entries (such as `Islanders@CAR` or `NYR@Islanders` on `WRHU`/`SPEV`) are automatically matched, renamed to full team names, updated to the 15-minute pregame start, 3.5-hour duration, High priority, and `Islanders-Powered-By-WRHU.jpg` graphic, and tracked in `external_event_sync`.

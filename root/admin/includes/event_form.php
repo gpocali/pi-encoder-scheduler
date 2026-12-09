@@ -146,15 +146,17 @@
                 <div class="form-group">
                     <label>Priority</label>
                     <select name="priority" <?php echo (isset($is_read_only) && $is_read_only) ? 'disabled' : ''; ?>>
-                        <option value="0" <?php if ($priority == 0)
+                        <option value="0" <?php if ((int) $priority === 0)
                             echo 'selected'; ?>>Normal (Default)</option>
-                        <option value="1" <?php if ($priority == 1)
+                        <option value="1" <?php if ((int) $priority === 1)
+                            echo 'selected'; ?>>Low (Preempts Normal)</option>
+                        <option value="2" <?php if ((int) $priority === 2)
                             echo 'selected'; ?>>Medium</option>
-                        <option value="2" <?php if ($priority == 2)
+                        <option value="3" <?php if ((int) $priority === 3)
                             echo 'selected'; ?>>High (Preempts others)</option>
                     </select>
                     <small style="color:#aaa; display:block; margin-top:5px;">Higher priority events will
-                        interrupt lower priority events playing at the same time.</small>
+                        interrupt lower priority events playing at the same time (High &gt; Medium &gt; Low &gt; Normal).</small>
                 </div>
             </div>
         </div>

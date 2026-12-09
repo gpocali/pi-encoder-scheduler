@@ -10,7 +10,7 @@
  *   --season=YYYYYYYY      NHL season ID or 'now' (default: now)
  *   --pregame=N            Minutes to start event before puck drop (default: 15)
  *   --duration=N           Event duration in minutes (default: 210 = 3.5 hours)
- *   --priority=N           Event priority: 0=Normal, 1=Medium, 2=High (default: 2)
+ *   --priority=N           Event priority: 0=Normal, 1=Low, 2=Medium, 3=High (default: 3)
  *   --asset-name=NAME      Graphic filename/display name (default: Islanders-Powered-By-WRHU.jpg)
  *   --asset-id=ID          Explicit asset ID override in assets table
  *   --force                Re-update tracked events even if source hash is unchanged
@@ -35,7 +35,7 @@ function showUsage(): void
     echo "  --season=YYYYYYYY      Season ID (e.g. 20262027) or 'now' (default: now)\n";
     echo "  --pregame=N            Minutes before scheduled puck drop to start event (default: 15)\n";
     echo "  --duration=N           Event duration in minutes (default: 210)\n";
-    echo "  --priority=N           Priority level: 0=Normal, 1=Medium, 2=High (default: 2)\n";
+    echo "  --priority=N           Priority level: 0=Normal, 1=Low, 2=Medium, 3=High (default: 3)\n";
     echo "  --asset-name=NAME      Graphic asset filename (default: Islanders-Powered-By-WRHU.jpg)\n";
     echo "  --asset-id=ID          Explicit assets.id override\n";
     echo "  --force                Force update of all matched future events\n";
@@ -78,7 +78,7 @@ $createMissingTags = isset($options['create-missing-tags']);
 $season = isset($options['season']) ? trim((string) $options['season']) : 'now';
 $pregame = isset($options['pregame']) ? max(0, (int) $options['pregame']) : (int) ($config['pregame_minutes'] ?? 15);
 $duration = isset($options['duration']) ? max(1, (int) $options['duration']) : (int) ($config['duration_minutes'] ?? 210);
-$priority = isset($options['priority']) ? (int) $options['priority'] : (int) ($config['priority'] ?? 2);
+$priority = isset($options['priority']) ? (int) $options['priority'] : (int) ($config['priority'] ?? 3);
 $assetName = isset($options['asset-name']) ? trim((string) $options['asset-name']) : (string) ($config['asset_filename'] ?? 'Islanders-Powered-By-WRHU.jpg');
 $assetId = isset($options['asset-id']) ? (int) $options['asset-id'] : null;
 $fixturePath = $options['fixture'] ?? null;

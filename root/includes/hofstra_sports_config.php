@@ -7,7 +7,7 @@ return [
     'source' => 'gohofstra',
     'calendar_endpoint' => 'https://gohofstra.com/services/responsive-calendar.ashx',
     'timezone' => 'America/New_York',
-    'priority' => 1, // 1 = Medium priority in pi-encoder-scheduler
+    'priority' => 2, // 2 = Medium priority in pi-encoder-scheduler
     'default_months_ahead' => 3,
     'default_pregame_minutes' => 0,
 

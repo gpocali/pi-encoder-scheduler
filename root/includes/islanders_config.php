@@ -8,7 +8,7 @@ return [
     'team_abbrev' => 'NYI',
     'schedule_endpoint_template' => 'https://api-web.nhle.com/v1/club-schedule-season/{team}/{season}',
     'timezone' => 'America/New_York',
-    'priority' => 2, // 2 = High priority in pi-encoder-scheduler
+    'priority' => 3, // 3 = High priority in pi-encoder-scheduler
     'pregame_minutes' => 15,
     'duration_minutes' => 210, // 3.5 hours from event start (15m pregame + 3h15m game window)
     'tags' => ['WRHU', 'SPEV'],
