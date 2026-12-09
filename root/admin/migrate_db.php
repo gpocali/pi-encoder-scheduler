@@ -225,6 +225,29 @@ try {
 
     echo "<h3>Migration (Round 6) completed successfully!</h3>";
 
+    echo "<h2>Starting Migration (Round 7 - External Event Sync)...</h2>";
+
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS external_event_sync (
+            id INT NOT NULL AUTO_INCREMENT,
+            source VARCHAR(64) NOT NULL,
+            external_id VARCHAR(64) NOT NULL,
+            event_id INT NOT NULL,
+            sport_key VARCHAR(64) NOT NULL,
+            source_hash CHAR(64) NOT NULL,
+            last_synced_at DATETIME NOT NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY uniq_source_external (source, external_id),
+            UNIQUE KEY uniq_event_id (event_id),
+            CONSTRAINT fk_external_sync_event FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE ON UPDATE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        echo "Created/Verified 'external_event_sync' table.<br>";
+    } catch (Exception $e) {
+        echo "Error creating 'external_event_sync': " . $e->getMessage() . "<br>";
+    }
+
+    echo "<h3>Migration (Round 7) completed successfully!</h3>";
+
 } catch (Exception $e) {
     echo "<h3>Fatal Error: " . $e->getMessage() . "</h3>";
 }

@@ -24,7 +24,9 @@ apk add --no-cache \
     rrdtool \
     screen \
     php84-gd \
-    php84-cli
+    php84-cli \
+    php84-curl \
+    php84-openssl
 
 SCRIPT_DIR=$(dirname "$0")
 
@@ -43,6 +45,13 @@ if [ -f "$SCRIPT_DIR/etc/init.d/stats" ]; then
     cp "$SCRIPT_DIR/etc/init.d/stats" /etc/init.d/stats
     chmod 755 /etc/init.d/stats
     rc-update add stats default 2>/dev/null || true
+fi
+
+if [ -f "$SCRIPT_DIR/etc/periodic/daily/hofstra-sports-sync" ]; then
+    echo " Installing daily Hofstra sports sync cron job..."
+    mkdir -p /etc/periodic/daily
+    cp "$SCRIPT_DIR/etc/periodic/daily/hofstra-sports-sync" /etc/periodic/daily/hofstra-sports-sync
+    chmod 755 /etc/periodic/daily/hofstra-sports-sync
 fi
 
 ### 3. Nginx Configuration ###

@@ -266,6 +266,19 @@ The `Event-Refactor` branch contains experimental features that were being devel
 ]
 ```
 
+### Daily Hofstra Sports Broadcast Sync
+`root/sync_hofstra_sports.php` queries the GoHofstra composite schedule (`https://gohofstra.com/services/responsive-calendar.ashx`) for games carrying `WRHU (88.7 FM)` / `WRHU (88.7FM)` (mapped to tag `WRHU`) or `WRHU (HAWC)` (mapped to tag `HAWC`), and creates/updates/deletes **Medium priority (`1`)** events with sport-specific durations and 1920×1080 graphics from `root/assets/hofstra_sports/`.
+
+- **Manual Run / Dry Run:**
+  ```bash
+  php root/sync_hofstra_sports.php --dry-run
+  php root/sync_hofstra_sports.php
+  ```
+- **Daily Cron (Alpine Linux):**
+  `install.sh` installs `etc/periodic/daily/hofstra-sports-sync` to `/etc/periodic/daily/hofstra-sports-sync`, logging runs to `/var/log/hofstra-sports-sync.log`.
+- **Sport Durations & Graphics:**
+  Configured in `root/includes/hofstra_sports_config.php`. Graphics are auto-imported into `/uploads/` and `assets` with MD5 deduplication. To regenerate the 1920×1080 PNG graphics, run `python tools/generate_sports_graphics.py`.
+
 ## License
 
 GPL-3.0
