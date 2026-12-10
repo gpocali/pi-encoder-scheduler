@@ -1,0 +1,13 @@
+#!/bin/ash
+# Periodic dispatcher for enabled External Data Sources (checks due intervals)
+# Installed to /etc/periodic/15min/external-sources-sync by install.sh
+
+PHP_BIN="$(command -v php 2>/dev/null || command -v php84 2>/dev/null || true)"
+SCRIPT="/var/www/localhost/pi-encoder-scheduler/root/run_external_sources.php"
+LOG_FILE="/var/log/external-sources-sync.log"
+
+if [ -z "$PHP_BIN" ] || [ ! -f "$SCRIPT" ]; then
+    exit 0
+fi
+
+"$PHP_BIN" "$SCRIPT" --scheduled >> "$LOG_FILE" 2>&1

@@ -266,44 +266,46 @@ The `Event-Refactor` branch contains experimental features that were being devel
 ]
 ```
 
-### Daily Hofstra Sports Broadcast Sync
-`root/sync_hofstra_sports.php` queries the GoHofstra composite schedule (`https://gohofstra.com/services/responsive-calendar.ashx`) for games carrying `WRHU (88.7 FM)` / `WRHU (88.7FM)` (mapped to tag `WRHU`) or `WRHU (HAWC)` (mapped to tag `HAWC`), and creates/updates/deletes **Medium priority (`2`)** events with sport-specific durations and 1920×1080 graphics from `root/assets/hofstra_sports/`.
+### External Data Source Manager
+- **Admin UI (`root/admin/external_sources.php`)**: Manage all schedule integrations (Hofstra Sports, NY Islanders, Long Island Nets, and future plugins) from one place:
+  - Toggle sources **enabled/disabled** and configure custom **sync intervals** (15 minutes to 30 days)
+  - Customize **priority**, **output tags**, **pregame buffer**, **durations**, **associated assets**, and source-specific feed options
+  - Trigger **Run Now**, **Dry Run**, **Force Update**, **Run All Enabled**, and inspect **Run History** and **Upcoming Synced Events**
+- **Unified 15-Minute Dispatcher**: `install.sh` installs `etc/periodic/15min/external-sources-sync`, which runs `php root/run_external_sources.php --scheduled` every 15 minutes and executes any enabled source whose interval has elapsed (logging to `/var/log/external-sources-sync.log`).
+- **Extensible Plugin Contract**: Drop new `*Source.php` plugins into `root/includes/sources/` to auto-register them in the UI, API, and cron dispatcher. See [docs/EXTERNAL_SOURCES.md](docs/EXTERNAL_SOURCES.md) for the full developer guide and starter template.
+
+### Hofstra Sports Broadcast Sync (`gohofstra`)
+`root/includes/sources/HofstraSportsSource.php` (CLI wrapper: `root/sync_hofstra_sports.php`) queries the GoHofstra composite schedule (`https://gohofstra.com/services/responsive-calendar.ashx`) for games carrying `WRHU (88.7 FM)` / `WRHU (88.7FM)` (mapped to tag `WRHU`) or `WRHU (HAWC)` (mapped to tag `HAWC`), and creates/updates/deletes **Medium priority (`2`)** events by default with sport-specific durations and 1920×1080 graphics from `root/assets/hofstra_sports/` (all configurable per sport in the External Sources UI).
 
 - **Manual Run / Dry Run:**
   ```bash
-  php root/sync_hofstra_sports.php --dry-run
+  php root/run_external_sources.php --source=gohofstra --dry-run
   php root/sync_hofstra_sports.php
   ```
-- **Daily Cron (Alpine Linux):**
-  `install.sh` installs `etc/periodic/daily/hofstra-sports-sync` to `/etc/periodic/daily/hofstra-sports-sync`, logging runs to `/var/log/hofstra-sports-sync.log`.
 - **Sport Durations & Graphics:**
-  Configured in `root/includes/hofstra_sports_config.php`. Graphics are auto-imported into `/uploads/` and `assets` with MD5 deduplication. To regenerate the 1920×1080 PNG graphics, run `python tools/generate_sports_graphics.py`.
+  Default values are defined in `root/includes/hofstra_sports_config.php` and can be overridden per sport in **External Sources -> Configure**. Graphics are auto-imported into `/uploads/` and `assets` with MD5 deduplication. To regenerate the 1920×1080 PNG graphics, run `python tools/generate_sports_graphics.py`.
 
-### Daily NY Islanders Broadcast Sync
-`root/sync_islanders.php` queries the NHL club schedule API (`https://api-web.nhle.com/v1/club-schedule-season/NYI/now`) for all preseason, regular season, and playoff games, and creates/updates/deletes **High priority (`3`)** multi-tag events assigned to both `WRHU` and `SPEV`.
+### NY Islanders Broadcast Sync (`nhl_nyi`)
+`root/includes/sources/IslandersSource.php` (CLI wrapper: `root/sync_islanders.php`) queries the NHL club schedule API (`https://api-web.nhle.com/v1/club-schedule-season/NYI/now`) for preseason, regular season, and playoff games, and creates/updates/deletes **High priority (`3`)** multi-tag events assigned to `WRHU` and `SPEV` by default.
 
-- **Timing & Asset:** Events start **15 minutes before** scheduled puck drop, run for **3.5 hours (210 minutes)**, use full team names in `[Visiting Team] @ [Home Team]` format (e.g., `New York Islanders @ Carolina Hurricanes`), and always assign the `Islanders-Powered-By-WRHU.jpg` asset.
-- **Adopting Existing Entries:** Pre-existing season entries (such as `Islanders@CAR` or `NYR@Islanders` on `WRHU`/`SPEV`) are automatically matched, renamed to full team names, updated to the 15-minute pregame start, 3.5-hour duration, High priority, and `Islanders-Powered-By-WRHU.jpg` graphic, and tracked in `external_event_sync`.
+- **Timing & Asset:** Defaults to **15 minutes before** scheduled puck drop, **3.5 hours (210 minutes)** duration, full team names in `[Visiting Team] @ [Home Team]` format, and `Islanders-Powered-By-WRHU.jpg` (all customizable in **External Sources -> Configure**).
+- **Adopting Existing Entries:** Pre-existing season entries (such as `Islanders@CAR` or `NYR@Islanders` on `WRHU`/`SPEV`) are automatically matched, renamed, updated, and tracked in `external_event_sync`.
 - **Manual Run / Dry Run:**
   ```bash
-  php root/sync_islanders.php --dry-run
+  php root/run_external_sources.php --source=nhl_nyi --dry-run
   php root/sync_islanders.php
   ```
-- **Daily Cron (Alpine Linux):**
-  `install.sh` installs `etc/periodic/daily/islanders-sync` to `/etc/periodic/daily/islanders-sync`, logging runs to `/var/log/islanders-sync.log`.
 
-### Daily Long Island Nets Broadcast Sync
-`root/sync_long_island_nets.php` queries the first-party NBA G League schedule API (`https://stats.gleague.nba.com/stats/scheduleleaguev2?LeagueID=20&Season=...`) for Long Island Nets home games at Nassau Veterans Memorial Coliseum, and creates/updates/deletes **Low priority (`1`)** multi-tag events assigned to both `WRHU` and `HAWC`.
+### Long Island Nets Broadcast Sync (`gleague_lin`)
+`root/includes/sources/LongIslandNetsSource.php` (CLI wrapper: `root/sync_long_island_nets.php`) queries the NBA G League schedule API (`https://stats.gleague.nba.com/stats/scheduleleaguev2?LeagueID=20&Season=...`) for Long Island Nets home games at Nassau Veterans Memorial Coliseum, and creates/updates/deletes **Low priority (`1`)** multi-tag events assigned to `WRHU` and `HAWC` by default.
 
-- **Timing & Asset:** Events start **15 minutes before** scheduled tipoff, run for **2.5 hours (150 minutes)**, use full team names in `[Visiting Team] @ [Home Team]` format (e.g., `Westchester Knicks @ Long Island Nets`), and auto-import the 1920×1080 graphic `root/assets/long_island_nets/long_island_nets_wrhu.png` into `/uploads/` and `assets` (tagged to `WRHU` and `HAWC`). To regenerate the graphic, run `python tools/generate_lin_graphic.py`.
-- **Venue Filtering & Lifecycle:** Excludes away games and non-Nassau Coliseum home sites (such as Place Bell) by default (`--all-home-venues` overrides), adopts pre-existing matching entries, updates rescheduled games in place, and deletes future games that are cancelled, postponed, TBD, relocated, or removed from the schedule.
+- **Timing & Asset:** Defaults to **15 minutes before** scheduled tipoff, **2.5 hours (150 minutes)** duration, full team names in `[Visiting Team] @ [Home Team]` format, and auto-imports the 1920×1080 graphic `root/assets/long_island_nets/long_island_nets_wrhu.png` into `/uploads/` and `assets`. To regenerate the graphic, run `python tools/generate_lin_graphic.py`.
+- **Venue Filtering & Lifecycle:** Excludes away games and non-Nassau Coliseum home sites (such as Place Bell) by default (configurable in the UI or via `--all-home-venues`), adopts pre-existing matching entries, updates rescheduled games in place, and deletes future games that are cancelled, postponed, TBD, relocated, or removed from the schedule.
 - **Manual Run / Dry Run:**
   ```bash
-  php root/sync_long_island_nets.php --dry-run
+  php root/run_external_sources.php --source=gleague_lin --dry-run
   php root/sync_long_island_nets.php
   ```
-- **Daily Cron (Alpine Linux):**
-  `install.sh` installs `etc/periodic/daily/long-island-nets-sync` to `/etc/periodic/daily/long-island-nets-sync`, logging runs to `/var/log/long-island-nets-sync.log`.
 
 ### Asset Scan & Preview Repair
 `root/repair_assets.php` scans all entries in `assets`, restores missing/corrupted Hofstra and Long Island Nets bundled graphics, fixes file permissions (`0664` / `nginx:nginx`), repairs `mime_type`, `size_bytes`, `md5_hash`, and empty `display_name` metadata, and pre-generates missing 1920×1080 JPEG snapshots in `/uploads/cache/`.

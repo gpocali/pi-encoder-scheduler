@@ -2,21 +2,8 @@
 /**
  * Daily Hofstra Sports -> WRHU / HAWC Encoder Scheduler Sync Script
  *
- * Usage:
- *   php root/sync_hofstra_sports.php [options]
- *
- * Options:
- *   --dry-run              Fetch and diff schedule without modifying DB or /uploads
- *   --months=N             Number of calendar months ahead to scan (default: 3)
- *   --pregame=N            Optional pregame buffer in minutes before tipoff/start (default: 0)
- *   --force                Re-update tracked events even if source hash is unchanged
- *   --create-missing-tags  Auto-create WRHU / HAWC rows in tags if missing
- *   --import-graphics-only Import all 20 sport graphics into assets and exit
- *   --uploads-dir=PATH     Override uploads directory (default: /uploads)
- *   --graphics-dir=PATH    Override sport graphics directory
- *   --fixture=PATH         Load GoHofstra calendar JSON array from local file instead of HTTP
- *   --quiet                Only print warnings/errors
- *   --help                 Show this help message
+ * Delegates to ExternalSourceManager ('gohofstra') so UI-configured options
+ * are respected while preserving CLI flags and output formatting.
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -31,8 +18,8 @@ function showUsage(): void
     echo "  php root/sync_hofstra_sports.php [options]\n\n";
     echo "Options:\n";
     echo "  --dry-run              Preview creates/updates/deletes without DB or file changes\n";
-    echo "  --months=N             Calendar months to fetch starting this month (default: 3)\n";
-    echo "  --pregame=N            Minutes to start event before scheduled game time (default: 0)\n";
+    echo "  --months=N             Calendar months to fetch starting this month (default: configured)\n";
+    echo "  --pregame=N            Minutes to start event before scheduled game time\n";
     echo "  --force                Force update of all matched future events\n";
     echo "  --create-missing-tags  Create WRHU and HAWC tags automatically if absent\n";
     echo "  --import-graphics-only Import all 20 sport graphics without syncing schedule\n";
@@ -67,8 +54,6 @@ $dryRun = isset($options['dry-run']);
 $force = isset($options['force']);
 $createMissingTags = isset($options['create-missing-tags']);
 $importGraphicsOnly = isset($options['import-graphics-only']);
-$months = isset($options['months']) ? max(1, (int) $options['months']) : 3;
-$pregame = isset($options['pregame']) ? max(0, (int) $options['pregame']) : 0;
 $uploadsDir = $options['uploads-dir'] ?? '/uploads';
 $graphicsDir = $options['graphics-dir'] ?? (__DIR__ . '/assets/hofstra_sports');
 $fixturePath = $options['fixture'] ?? null;
@@ -78,15 +63,28 @@ date_default_timezone_set($config['timezone'] ?? 'America/New_York');
 
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/includes/HofstraSportsSync.php';
+require_once __DIR__ . '/includes/external_sources/ExternalSourceManager.php';
 
-$syncOptions = [
-    'months' => $months,
+$settingsOverride = [];
+if (isset($options['months'])) {
+    $settingsOverride['months_ahead'] = max(1, (int) $options['months']);
+}
+if (isset($options['pregame'])) {
+    $settingsOverride['pregame_minutes'] = max(0, (int) $options['pregame']);
+}
+if ($createMissingTags) {
+    $settingsOverride['create_missing_tags'] = true;
+}
+
+$runOptions = [
     'dry_run' => $dryRun,
     'force' => $force,
     'create_missing_tags' => $createMissingTags,
-    'pregame_minutes' => $pregame,
     'uploads_dir' => $uploadsDir,
     'graphics_dir' => $graphicsDir,
+    'trigger_type' => 'cli',
+    'triggered_by' => 'sync_hofstra_sports.php',
+    'settings_override' => $settingsOverride,
 ];
 
 if ($fixturePath !== null) {
@@ -129,7 +127,7 @@ if ($fixturePath !== null) {
         }
     }
 
-    $syncOptions['schedule_data'] = [
+    $runOptions['schedule_data'] = [
         'days' => $decoded,
         'events_by_id' => $eventsById,
         'window_start_utc' => $minDayUtc ?? gmdate('Y-m-d H:i:s'),
@@ -138,9 +136,14 @@ if ($fixturePath !== null) {
 }
 
 try {
-    $syncer = new HofstraSportsSync($pdo, $config);
     if ($importGraphicsOnly) {
-        $res = $syncer->importAllGraphics($syncOptions);
+        $syncer = new HofstraSportsSync($pdo, $config);
+        $res = $syncer->importAllGraphics([
+            'dry_run' => $dryRun,
+            'create_missing_tags' => $createMissingTags,
+            'uploads_dir' => $uploadsDir,
+            'graphics_dir' => $graphicsDir,
+        ]);
         if (!$quiet) {
             $prefix = $dryRun ? '[DRY-RUN] ' : '';
             echo sprintf(
@@ -153,7 +156,11 @@ try {
         }
         exit(0);
     }
-    $summary = $syncer->sync($syncOptions);
+
+    $manager = new ExternalSourceManager($pdo);
+    $manager->ensureSchema();
+    $result = $manager->runSource('gohofstra', $runOptions);
+    $summary = $result['summary'];
 
     if (!$quiet) {
         $prefix = $dryRun ? '[DRY-RUN] ' : '';
@@ -161,8 +168,8 @@ try {
             "%s[%s] Hofstra Sports Sync complete: feed=%d, matched=%d, created=%d, updated=%d, adopted=%d, deleted=%d, unchanged=%d, skipped_past=%d, assets_imported=%d\n",
             $prefix,
             date('Y-m-d H:i:s T'),
-            $summary['total_feed_events'],
-            $summary['matched_broadcasts'],
+            $summary['total_feed_items'],
+            $summary['matched_events'],
             $summary['created'],
             $summary['updated'],
             $summary['adopted'],

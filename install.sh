@@ -64,26 +64,22 @@ if [ -f "$SCRIPT_DIR/etc/init.d/stats" ]; then
     rc-update add stats default 2>/dev/null || true
 fi
 
-if [ -f "$SCRIPT_DIR/etc/periodic/daily/hofstra-sports-sync" ]; then
-    echo " Installing daily Hofstra sports sync cron job..."
-    mkdir -p /etc/periodic/daily
-    cp "$SCRIPT_DIR/etc/periodic/daily/hofstra-sports-sync" /etc/periodic/daily/hofstra-sports-sync
-    chmod 755 /etc/periodic/daily/hofstra-sports-sync
+if [ -f "$SCRIPT_DIR/etc/periodic/15min/external-sources-sync" ]; then
+    echo " Installing unified 15-minute external sources dispatcher cron job..."
+    mkdir -p /etc/periodic/15min
+    cp "$SCRIPT_DIR/etc/periodic/15min/external-sources-sync" /etc/periodic/15min/external-sources-sync
+    chmod 755 /etc/periodic/15min/external-sources-sync
 fi
 
-if [ -f "$SCRIPT_DIR/etc/periodic/daily/islanders-sync" ]; then
-    echo " Installing daily NY Islanders sync cron job..."
-    mkdir -p /etc/periodic/daily
-    cp "$SCRIPT_DIR/etc/periodic/daily/islanders-sync" /etc/periodic/daily/islanders-sync
-    chmod 755 /etc/periodic/daily/islanders-sync
-fi
-
-if [ -f "$SCRIPT_DIR/etc/periodic/daily/long-island-nets-sync" ]; then
-    echo " Installing daily Long Island Nets sync cron job..."
-    mkdir -p /etc/periodic/daily
-    cp "$SCRIPT_DIR/etc/periodic/daily/long-island-nets-sync" /etc/periodic/daily/long-island-nets-sync
-    chmod 755 /etc/periodic/daily/long-island-nets-sync
-fi
+for legacy_cron in \
+    /etc/periodic/daily/hofstra-sports-sync \
+    /etc/periodic/daily/islanders-sync \
+    /etc/periodic/daily/long-island-nets-sync; do
+    if [ -e "$legacy_cron" ]; then
+        echo " Removing legacy per-source cron job $legacy_cron (superseded by external-sources-sync)..."
+        rm -f "$legacy_cron"
+    fi
+done
 
 ### 3. Nginx Configuration ###
 echo " Configuring nginx..."
@@ -287,6 +283,7 @@ echo "   - PHP CLI: ${PHP_LINK:-/usr/bin/php} -> ${PHP_VERSIONED_BIN:-php${PHP_V
 echo "   - MariaDB: /var/lib/mysql"
 echo "   - Stats Poller: /etc/init.d/stats"
 echo "   - Stats Data: /etc/scheduler/data"
+echo "   - External Sources Dispatcher: /etc/periodic/15min/external-sources-sync"
 echo "   - Certbot: ${DOMAIN:-not configured}"
 echo ""
 echo " Next steps:"

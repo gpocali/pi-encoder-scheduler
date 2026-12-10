@@ -40,6 +40,11 @@ $user_id_nav = $_SESSION['user_id'] ?? 0;
                 </li>
                 <?php if (has_role('admin')): ?>
                 <li>
+                    <a href="external_sources.php" class="<?php echo $current_page == 'external_sources.php' ? 'active' : ''; ?>">
+                        <i class="bi bi-plug"></i> External Sources
+                    </a>
+                </li>
+                <li>
                     <a href="import_export.php" class="<?php echo $current_page == 'import_export.php' ? 'active' : ''; ?>">
                         <i class="bi bi-arrow-down-up"></i> Import / Export
                     </a>
@@ -61,6 +66,7 @@ $user_id_nav = $_SESSION['user_id'] ?? 0;
                     <a href="profile.php"><i class="bi bi-gear"></i> Profile Settings</a>
                     <?php if (has_role('admin')): ?>
                         <a href="manage_users.php"><i class="bi bi-people"></i> Manage Users</a>
+                        <a href="external_sources.php"><i class="bi bi-plug"></i> External Sources</a>
                         <a href="import_export.php"><i class="bi bi-arrow-down-up"></i> Import / Export</a>
                     <?php endif; ?>
                     <?php if (has_role(['admin', 'user'])): ?>

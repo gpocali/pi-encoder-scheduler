@@ -289,6 +289,20 @@ try {
 
     echo "<h3>Migration (Round 8) completed successfully!</h3>";
 
+    echo "<h2>Starting Migration (Round 9 - External Data Sources Manager)...</h2>";
+
+    try {
+        require_once __DIR__ . '/../includes/external_sources/ExternalSourceManager.php';
+        $extManager = new ExternalSourceManager($pdo);
+        $extManager->ensureSchema();
+        $extManager->syncRegistryWithDb();
+        echo "Created/Verified 'external_sources', 'external_source_runs', and 'external_event_sync' tables and seeded registered sources.<br>";
+    } catch (Exception $e) {
+        echo "Error applying Round 9 migration: " . $e->getMessage() . "<br>";
+    }
+
+    echo "<h3>Migration (Round 9) completed successfully!</h3>";
+
 } catch (Exception $e) {
     echo "<h3>Fatal Error: " . $e->getMessage() . "</h3>";
 }

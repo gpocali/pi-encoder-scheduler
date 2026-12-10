@@ -2,25 +2,8 @@
 /**
  * Daily Long Island Nets -> WRHU / HAWC Encoder Scheduler Sync Script
  *
- * Usage:
- *   php root/sync_long_island_nets.php [options]
- *
- * Options:
- *   --dry-run              Fetch and diff schedule without modifying DB or /uploads
- *   --season=YYYY-YY       G League season (e.g. 2026-27) or 'auto' (default: auto)
- *   --pregame=N            Minutes to start event before tipoff (default: 15)
- *   --duration=N           Event duration in minutes (default: 150 = 2.5 hours)
- *   --priority=N           Event priority: 0=Normal, 1=Low, 2=Medium, 3=High (default: 1)
- *   --all-home-venues      Include non-Nassau Coliseum home games (e.g. Place Bell)
- *   --asset-id=ID          Explicit asset ID override in assets table
- *   --uploads-dir=PATH     Override uploads directory (default: /uploads)
- *   --graphics-dir=PATH    Override Long Island Nets graphics directory
- *   --import-graphic-only  Import the 1920x1080 graphic into assets and exit
- *   --force                Re-update tracked events even if source hash is unchanged
- *   --create-missing-tags  Auto-create WRHU / HAWC rows in tags if missing
- *   --fixture=PATH         Load stats.gleague.nba.com scheduleleaguev2 JSON file instead of HTTP
- *   --quiet                Only print warnings/errors
- *   --help                 Show this help message
+ * Delegates to ExternalSourceManager ('gleague_lin') so UI-configured options
+ * are respected while preserving CLI flags and output formatting.
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -35,10 +18,10 @@ function showUsage(): void
     echo "  php root/sync_long_island_nets.php [options]\n\n";
     echo "Options:\n";
     echo "  --dry-run              Preview creates/updates/adoptions/deletes without DB or file changes\n";
-    echo "  --season=YYYY-YY       Season string (e.g. 2026-27) or 'auto' (default: auto)\n";
-    echo "  --pregame=N            Minutes before scheduled tipoff to start event (default: 15)\n";
-    echo "  --duration=N           Event duration in minutes (default: 150)\n";
-    echo "  --priority=N           Priority level: 0=Normal, 1=Low, 2=Medium, 3=High (default: 1)\n";
+    echo "  --season=YYYY-YY       Season string (e.g. 2026-27) or 'auto' (default: configured)\n";
+    echo "  --pregame=N            Minutes before scheduled tipoff to start event\n";
+    echo "  --duration=N           Event duration in minutes\n";
+    echo "  --priority=N           Priority level: 0=Normal, 1=Low, 2=Medium, 3=High\n";
     echo "  --all-home-venues      Sync all designated LIN home games (not just Nassau Coliseum)\n";
     echo "  --asset-id=ID          Explicit assets.id override\n";
     echo "  --uploads-dir=PATH     Target uploads directory (default: /uploads)\n";
@@ -79,41 +62,61 @@ date_default_timezone_set($config['timezone'] ?? 'America/New_York');
 
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/includes/LongIslandNetsSync.php';
+require_once __DIR__ . '/includes/external_sources/ExternalSourceManager.php';
 
 $quiet = isset($options['quiet']);
 $dryRun = isset($options['dry-run']);
 $force = isset($options['force']);
 $createMissingTags = isset($options['create-missing-tags']);
 $importGraphicOnly = isset($options['import-graphic-only']);
-$season = isset($options['season']) ? trim((string) $options['season']) : 'auto';
-$pregame = isset($options['pregame']) ? max(0, (int) $options['pregame']) : (int) ($config['pregame_minutes'] ?? 15);
-$duration = isset($options['duration']) ? max(1, (int) $options['duration']) : (int) ($config['duration_minutes'] ?? 150);
-$priority = isset($options['priority']) ? (int) $options['priority'] : (int) ($config['priority'] ?? 1);
-$nassauColiseumOnly = isset($options['all-home-venues']) ? false : (bool) ($config['nassau_coliseum_only'] ?? true);
-$assetId = isset($options['asset-id']) ? (int) $options['asset-id'] : null;
 $uploadsDir = $options['uploads-dir'] ?? '/uploads';
 $graphicsDir = $options['graphics-dir'] ?? (__DIR__ . '/assets/long_island_nets');
 $fixturePath = $options['fixture'] ?? null;
 
-$syncOptions = [
-    'season' => $season,
+$settingsOverride = [];
+if (isset($options['season'])) {
+    $settingsOverride['season'] = trim((string) $options['season']);
+}
+if (isset($options['pregame'])) {
+    $settingsOverride['pregame_minutes'] = max(0, (int) $options['pregame']);
+}
+if (isset($options['duration'])) {
+    $settingsOverride['duration_minutes'] = max(1, (int) $options['duration']);
+}
+if (isset($options['priority'])) {
+    $settingsOverride['priority'] = (int) $options['priority'];
+}
+if (isset($options['all-home-venues'])) {
+    $settingsOverride['nassau_coliseum_only'] = false;
+}
+if (isset($options['asset-id'])) {
+    $settingsOverride['asset_id'] = (int) $options['asset-id'];
+}
+if ($createMissingTags) {
+    $settingsOverride['create_missing_tags'] = true;
+}
+
+$runOptions = [
     'dry_run' => $dryRun,
     'force' => $force,
     'create_missing_tags' => $createMissingTags,
-    'pregame_minutes' => $pregame,
-    'duration_minutes' => $duration,
-    'priority' => $priority,
-    'nassau_coliseum_only' => $nassauColiseumOnly,
-    'asset_id' => $assetId,
     'uploads_dir' => $uploadsDir,
     'graphics_dir' => $graphicsDir,
+    'trigger_type' => 'cli',
+    'triggered_by' => 'sync_long_island_nets.php',
+    'settings_override' => $settingsOverride,
 ];
 
 try {
-    $syncer = new LongIslandNetsSync($pdo, $config);
-
     if ($importGraphicOnly) {
-        $res = $syncer->importGraphicOnly($syncOptions);
+        $syncer = new LongIslandNetsSync($pdo, $config);
+        $res = $syncer->importGraphicOnly([
+            'dry_run' => $dryRun,
+            'create_missing_tags' => $createMissingTags,
+            'uploads_dir' => $uploadsDir,
+            'graphics_dir' => $graphicsDir,
+            'asset_id' => isset($options['asset-id']) ? (int) $options['asset-id'] : null,
+        ]);
         if (!$quiet) {
             $prefix = $dryRun ? '[DRY-RUN] ' : '';
             echo sprintf(
@@ -127,6 +130,9 @@ try {
         exit(0);
     }
 
+    $manager = new ExternalSourceManager($pdo);
+    $manager->ensureSchema();
+
     if ($fixturePath !== null) {
         if (!is_file($fixturePath)) {
             fwrite(STDERR, "[ERROR] Fixture file not found: $fixturePath\n");
@@ -138,10 +144,13 @@ try {
             fwrite(STDERR, "[ERROR] Invalid G League schedule JSON in fixture file: $fixturePath\n");
             exit(1);
         }
-        $syncOptions['schedule_data'] = $syncer->parseSchedulePayload($decoded);
+        /** @var LongIslandNetsSource $source */
+        $source = $manager->getRegistry()->get('gleague_lin');
+        $runOptions['schedule_data'] = $source->parseSchedulePayload($decoded);
     }
 
-    $summary = $syncer->sync($syncOptions);
+    $result = $manager->runSource('gleague_lin', $runOptions);
+    $summary = $result['summary'];
 
     if (!$quiet) {
         $prefix = $dryRun ? '[DRY-RUN] ' : '';
@@ -149,8 +158,8 @@ try {
             "%s[%s] Long Island Nets Sync complete: feed=%d, matched=%d, created=%d, updated=%d, adopted=%d, merged=%d, deleted=%d, unchanged=%d, skipped_past=%d, asset_id=%d, asset_imported=%s\n",
             $prefix,
             date('Y-m-d H:i:s T'),
-            $summary['total_feed_games'],
-            $summary['matched_games'],
+            $summary['total_feed_items'],
+            $summary['matched_events'],
             $summary['created'],
             $summary['updated'],
             $summary['adopted'],
