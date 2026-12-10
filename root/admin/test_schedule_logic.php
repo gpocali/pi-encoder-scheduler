@@ -173,6 +173,213 @@ if ($metaOk) {
     $failCount++;
 }
 echo "------------------------------------------------\n";
+
+function runConsolidationTest($name, array $events, array $tagNamesById, callable $assertFn)
+{
+    global $passCount, $failCount;
+    echo "Running Test: $name\n";
+    $resolved = ScheduleLogic::resolveSchedule($events, $tagNamesById);
+    $consolidated = ScheduleLogic::deduplicateSegments($resolved, $tagNamesById);
+
+    foreach ($consolidated as $c) {
+        $summary = ScheduleLogic::formatPreemptionSummary($c, 'America/New_York');
+        $tags = $c['tag_names'] ?? ($c['tag_name'] ?? '');
+        echo "  [id={$c['id']}] {$c['start_time']} - {$c['end_time']} ({$c['event_name']}) tags=[$tags] summary=[$summary]\n";
+    }
+
+    $err = $assertFn($consolidated);
+    if ($err === null) {
+        $passCount++;
+        echo "PASS\n";
+    } else {
+        $failCount++;
+        echo "FAIL: $err\n";
+    }
+    echo "------------------------------------------------\n";
+}
+
+$testTagMap = [1 => 'WRHU', 2 => 'HAWC', 3 => 'SPEV'];
+
+// Consolidation 1: Multi-tag tail preemption on one tag (Nets 5:00p-7:30p EST on HAWC+WRHU, Islanders 6:15p-9:45p EST on WRHU+SPEV)
+runConsolidationTest(
+    'Consolidate: Multi-tag tail preemption on one tag (Nets + Islanders)',
+    [
+        ['id' => 101, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Long Island Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 101, 'tag_id' => 2, 'tag_name' => 'HAWC', 'event_name' => 'Long Island Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 202, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'NY Islanders', 'priority' => 3, 'start_time' => '2025-01-15 23:15:00', 'end_time' => '2025-01-16 02:45:00'],
+        ['id' => 202, 'tag_id' => 3, 'tag_name' => 'SPEV', 'event_name' => 'NY Islanders', 'priority' => 3, 'start_time' => '2025-01-15 23:15:00', 'end_time' => '2025-01-16 02:45:00'],
+    ],
+    $testTagMap,
+    function (array $consolidated): ?string {
+        $nets = array_values(array_filter($consolidated, fn($e) => (int) $e['id'] === 101));
+        $isles = array_values(array_filter($consolidated, fn($e) => (int) $e['id'] === 202));
+        if (count($nets) !== 1) return 'Expected 1 consolidated Nets event, got ' . count($nets);
+        if (count($isles) !== 1) return 'Expected 1 consolidated Islanders event, got ' . count($isles);
+        $n = $nets[0];
+        if ($n['start_time'] !== '2025-01-15 22:00:00' || $n['end_time'] !== '2025-01-16 00:30:00') {
+            return 'Unexpected Nets span: ' . $n['start_time'] . ' - ' . $n['end_time'];
+        }
+        if (($n['tag_names'] ?? '') !== 'HAWC, WRHU') return 'Unexpected tag_names: ' . ($n['tag_names'] ?? '');
+        if (empty($n['is_modified'])) return 'Expected Nets is_modified=true';
+        $summary = ScheduleLogic::formatPreemptionSummary($n, 'America/New_York');
+        if ($summary !== 'Preempted: 6:15p WRHU') return 'Unexpected summary: ' . $summary;
+        if (ScheduleLogic::formatPreemptionSummary($isles[0], 'America/New_York') !== '') return 'Islanders should not be preempted';
+        return null;
+    }
+);
+
+// Consolidation 2: Multi-tag head preemption on one tag (5:00p-5:30p EST on WRHU)
+runConsolidationTest(
+    'Consolidate: Multi-tag head preemption on one tag',
+    [
+        ['id' => 102, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 102, 'tag_id' => 2, 'tag_name' => 'HAWC', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 203, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'High Show', 'priority' => 3, 'start_time' => '2025-01-15 21:30:00', 'end_time' => '2025-01-15 22:30:00'],
+    ],
+    $testTagMap,
+    function (array $consolidated): ?string {
+        $nets = array_values(array_filter($consolidated, fn($e) => (int) $e['id'] === 102));
+        if (count($nets) !== 1) return 'Expected 1 Nets event, got ' . count($nets);
+        if ($nets[0]['start_time'] !== '2025-01-15 22:00:00' || $nets[0]['end_time'] !== '2025-01-16 00:30:00') return 'Unexpected span';
+        $summary = ScheduleLogic::formatPreemptionSummary($nets[0], 'America/New_York');
+        if ($summary !== 'Preempted: 5:00p-5:30p WRHU') return 'Unexpected summary: ' . $summary;
+        return null;
+    }
+);
+
+// Consolidation 3: Multi-tag middle preemption on one tag (6:00p-6:30p EST on WRHU)
+runConsolidationTest(
+    'Consolidate: Multi-tag middle preemption on one tag',
+    [
+        ['id' => 103, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 103, 'tag_id' => 2, 'tag_name' => 'HAWC', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 204, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'High Show', 'priority' => 3, 'start_time' => '2025-01-15 23:00:00', 'end_time' => '2025-01-15 23:30:00'],
+    ],
+    $testTagMap,
+    function (array $consolidated): ?string {
+        $nets = array_values(array_filter($consolidated, fn($e) => (int) $e['id'] === 103));
+        if (count($nets) !== 1) return 'Expected 1 Nets event, got ' . count($nets);
+        $summary = ScheduleLogic::formatPreemptionSummary($nets[0], 'America/New_York');
+        if ($summary !== 'Preempted: 6:00p-6:30p WRHU') return 'Unexpected summary: ' . $summary;
+        return null;
+    }
+);
+
+// Consolidation 4: Multi-tag full preemption on one tag, unpreempted on another
+runConsolidationTest(
+    'Consolidate: Full preemption on one tag, unpreempted on another',
+    [
+        ['id' => 104, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 104, 'tag_id' => 2, 'tag_name' => 'HAWC', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 205, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'High Show', 'priority' => 3, 'start_time' => '2025-01-15 21:00:00', 'end_time' => '2025-01-16 01:00:00'],
+    ],
+    $testTagMap,
+    function (array $consolidated): ?string {
+        $nets = array_values(array_filter($consolidated, fn($e) => (int) $e['id'] === 104));
+        if (count($nets) !== 1) return 'Expected 1 Nets event, got ' . count($nets);
+        if (($nets[0]['tag_names'] ?? '') !== 'HAWC, WRHU') return 'Unexpected tag_names: ' . ($nets[0]['tag_names'] ?? '');
+        if (empty($nets[0]['is_modified'])) return 'Expected is_modified=true';
+        $summary = ScheduleLogic::formatPreemptionSummary($nets[0], 'America/New_York');
+        if ($summary !== 'Preempted: All WRHU') return 'Unexpected summary: ' . $summary;
+        return null;
+    }
+);
+
+// Consolidation 5: Different tail preemptions on two tags (WRHU at 6:15p, HAWC at 7:00p)
+runConsolidationTest(
+    'Consolidate: Different tail preemptions on two tags',
+    [
+        ['id' => 105, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 105, 'tag_id' => 2, 'tag_name' => 'HAWC', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 206, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'High WRHU', 'priority' => 3, 'start_time' => '2025-01-15 23:15:00', 'end_time' => '2025-01-16 02:00:00'],
+        ['id' => 207, 'tag_id' => 2, 'tag_name' => 'HAWC', 'event_name' => 'High HAWC', 'priority' => 3, 'start_time' => '2025-01-16 00:00:00', 'end_time' => '2025-01-16 02:00:00'],
+    ],
+    $testTagMap,
+    function (array $consolidated): ?string {
+        $nets = array_values(array_filter($consolidated, fn($e) => (int) $e['id'] === 105));
+        if (count($nets) !== 1) return 'Expected 1 Nets event, got ' . count($nets);
+        if ($nets[0]['start_time'] !== '2025-01-15 22:00:00' || $nets[0]['end_time'] !== '2025-01-16 00:00:00') return 'Unexpected span';
+        $summary = ScheduleLogic::formatPreemptionSummary($nets[0], 'America/New_York');
+        if ($summary !== 'Preempted: 6:15p WRHU, 7:00p HAWC') return 'Unexpected summary: ' . $summary;
+        return null;
+    }
+);
+
+// Consolidation 6: Identical tail preemption on both tags (6:15p)
+runConsolidationTest(
+    'Consolidate: Identical tail preemption on both tags',
+    [
+        ['id' => 106, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 106, 'tag_id' => 2, 'tag_name' => 'HAWC', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 208, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'High Both', 'priority' => 3, 'start_time' => '2025-01-15 23:15:00', 'end_time' => '2025-01-16 02:00:00'],
+        ['id' => 208, 'tag_id' => 2, 'tag_name' => 'HAWC', 'event_name' => 'High Both', 'priority' => 3, 'start_time' => '2025-01-15 23:15:00', 'end_time' => '2025-01-16 02:00:00'],
+    ],
+    $testTagMap,
+    function (array $consolidated): ?string {
+        $nets = array_values(array_filter($consolidated, fn($e) => (int) $e['id'] === 106));
+        if (count($nets) !== 1) return 'Expected 1 Nets event, got ' . count($nets);
+        if ($nets[0]['start_time'] !== '2025-01-15 22:00:00' || $nets[0]['end_time'] !== '2025-01-15 23:15:00') return 'Unexpected span';
+        $summary = ScheduleLogic::formatPreemptionSummary($nets[0], 'America/New_York');
+        if ($summary !== 'Preempted: 6:15p HAWC, WRHU') return 'Unexpected summary: ' . $summary;
+        return null;
+    }
+);
+
+// Consolidation 7: Unpreempted multi-tag event
+runConsolidationTest(
+    'Consolidate: Unpreempted multi-tag event',
+    [
+        ['id' => 107, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 107, 'tag_id' => 2, 'tag_name' => 'HAWC', 'event_name' => 'Nets', 'priority' => 2, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+    ],
+    $testTagMap,
+    function (array $consolidated): ?string {
+        if (count($consolidated) !== 1) return 'Expected 1 event';
+        if (!empty($consolidated[0]['is_modified'])) return 'Expected is_modified falsy';
+        if (ScheduleLogic::formatPreemptionSummary($consolidated[0], 'America/New_York') !== '') return 'Expected empty summary';
+        return null;
+    }
+);
+
+// Consolidation 8: Single-tag middle preemption remains 2 chronological segments
+runConsolidationTest(
+    'Consolidate: Single-tag middle preemption stays 2 segments',
+    [
+        ['id' => 108, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Show', 'priority' => 1, 'start_time' => '2025-01-15 15:00:00', 'end_time' => '2025-01-15 19:00:00'],
+        ['id' => 209, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'High', 'priority' => 3, 'start_time' => '2025-01-15 16:00:00', 'end_time' => '2025-01-15 17:00:00'],
+    ],
+    $testTagMap,
+    function (array $consolidated): ?string {
+        $shows = array_values(array_filter($consolidated, fn($e) => (int) $e['id'] === 108));
+        if (count($shows) !== 2) return 'Expected 2 segments, got ' . count($shows);
+        if ($shows[0]['start_time'] !== '2025-01-15 15:00:00' || $shows[0]['end_time'] !== '2025-01-15 16:00:00') return 'Unexpected first segment';
+        if ($shows[1]['start_time'] !== '2025-01-15 17:00:00' || $shows[1]['end_time'] !== '2025-01-15 19:00:00') return 'Unexpected second segment';
+        foreach ($shows as $s) {
+            $summary = ScheduleLogic::formatPreemptionSummary($s, 'America/New_York');
+            if ($summary !== 'Preempted: 11:00a-12:00p WRHU') return 'Unexpected summary: ' . $summary;
+        }
+        return null;
+    }
+);
+
+// Consolidation 9: Recurring multi-tag instance using tag_ids + $tagNamesById map
+runConsolidationTest(
+    'Consolidate: Recurring multi-tag instance via tag_ids',
+    [
+        ['id' => 'recur_55_1736978400', 'tag_ids' => '1,2', 'event_name' => 'Daily Show', 'priority' => 1, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 00:30:00'],
+        ['id' => 210, 'tag_id' => 1, 'event_name' => 'High Special', 'priority' => 3, 'start_time' => '2025-01-15 23:15:00', 'end_time' => '2025-01-16 01:00:00'],
+    ],
+    $testTagMap,
+    function (array $consolidated): ?string {
+        $rec = array_values(array_filter($consolidated, fn($e) => $e['id'] === 'recur_55_1736978400'));
+        if (count($rec) !== 1) return 'Expected 1 consolidated recurring instance, got ' . count($rec);
+        if (($rec[0]['tag_names'] ?? '') !== 'HAWC, WRHU') return 'Unexpected tag_names: ' . ($rec[0]['tag_names'] ?? '');
+        $summary = ScheduleLogic::formatPreemptionSummary($rec[0], 'America/New_York');
+        if ($summary !== 'Preempted: 6:15p WRHU') return 'Unexpected summary: ' . $summary;
+        return null;
+    }
+);
+
 echo "Summary: $passCount passed, $failCount failed\n";
 if ($failCount > 0) {
     exit(1);

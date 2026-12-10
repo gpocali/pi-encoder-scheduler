@@ -1679,3 +1679,33 @@ dialog.ext-dialog::backdrop {
     margin: 0.4em 0 0.8em;
     padding-left: 1.4em;
 }
+
+.preempted-label {
+    color: orange;
+    font-weight: 600;
+}
+
+.week-preempted-label {
+    display: block;
+    font-size: 0.78em;
+    line-height: 1.25;
+    margin: 2px 0;
+    white-space: normal;
+    word-break: break-word;
+}
+
+.month-event-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.month-preempted-label {
+    display: block;
+    font-size: 0.75em;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

@@ -5,10 +5,63 @@ require_once __DIR__ . '/../ScheduleLogic.php';
 class EventRepository
 {
     private $pdo;
+    private $tagNamesById = null;
 
     public function __construct($pdo)
     {
         $this->pdo = $pdo;
+    }
+
+    private function getTagNamesById(): array
+    {
+        if ($this->tagNamesById === null) {
+            $stmt = $this->pdo->query("SELECT id, tag_name FROM tags");
+            $this->tagNamesById = $stmt ? $stmt->fetchAll(PDO::FETCH_KEY_PAIR) : [];
+        }
+        return $this->tagNamesById;
+    }
+
+    /**
+     * Batch-populates aggregated tag_names on resolved one-off segments.
+     */
+    private function enrichOneOffTagNames(array $oneOffSegments, ?int $filterTagId): array
+    {
+        $eventIds = [];
+        foreach ($oneOffSegments as $ev) {
+            if (isset($ev['id']) && is_numeric($ev['id'])) {
+                $eventIds[(int) $ev['id']] = true;
+            }
+        }
+
+        $tagMap = [];
+        if (!empty($eventIds)) {
+            $idList = array_keys($eventIds);
+            $placeholders = implode(',', array_fill(0, count($idList), '?'));
+            $stmtTags = $this->pdo->prepare("
+                SELECT et.event_id, GROUP_CONCAT(DISTINCT t.tag_name ORDER BY t.tag_name SEPARATOR ', ') as tag_names
+                FROM event_tags et
+                JOIN tags t ON et.tag_id = t.id
+                WHERE et.event_id IN ($placeholders)
+                GROUP BY et.event_id
+            ");
+            $stmtTags->execute($idList);
+            $tagMap = $stmtTags->fetchAll(PDO::FETCH_KEY_PAIR);
+        }
+
+        foreach ($oneOffSegments as &$ev) {
+            if ($filterTagId !== null && !empty($ev['is_modified']) && !empty($ev['tag_name'])) {
+                $ev['tag_names'] = $ev['tag_name'];
+            } else {
+                $evId = isset($ev['id']) ? (int) $ev['id'] : 0;
+                $ev['tag_names'] = $tagMap[$evId] ?? ($ev['tag_names'] ?? ($ev['tag_name'] ?? ''));
+            }
+            if ($filterTagId !== null) {
+                unset($ev['all_tag_preemptions'], $ev['all_tag_ids'], $ev['all_tag_names']);
+            }
+        }
+        unset($ev);
+
+        return $oneOffSegments;
     }
 
     /**
@@ -61,9 +114,15 @@ class EventRepository
         }
 
         // Resolve preemption conflicts dynamically
-        $resolved = ScheduleLogic::resolveSchedule($finalEvents);
+        $tagNamesById = $this->getTagNamesById();
+        $resolved = ScheduleLogic::resolveSchedule($finalEvents, $tagNamesById);
         if ($tagId === null) {
-            $resolved = ScheduleLogic::deduplicateSegments($resolved);
+            $resolved = ScheduleLogic::deduplicateSegments($resolved, $tagNamesById);
+        } else {
+            foreach ($resolved as &$ev) {
+                unset($ev['all_tag_preemptions'], $ev['all_tag_ids'], $ev['all_tag_names']);
+            }
+            unset($ev);
         }
 
         // Sort by start time
@@ -124,13 +183,22 @@ class EventRepository
             return [];
         }
 
-        // Find the range of future one-offs to check for overlapping recurring events
+        $targetIds = [];
         $minStart = $rawOneOffs[0]['start_time'];
         $maxEnd = $rawOneOffs[0]['end_time'];
         foreach ($rawOneOffs as $ev) {
+            if (isset($ev['id'])) {
+                $targetIds[(int) $ev['id']] = true;
+            }
             if ($ev['start_time'] < $minStart) $minStart = $ev['start_time'];
             if ($ev['end_time'] > $maxEnd) $maxEnd = $ev['end_time'];
         }
+
+        // If any future/live event started before $now, fetch overlapping context one-offs
+        // so recently-ended higher-priority events that preempted its start are accounted for.
+        $contextOneOffs = ($minStart < $now)
+            ? $this->fetchOneOffEvents($minStart, $maxEnd, $tagId, false)
+            : $rawOneOffs;
 
         // Limit the window for expanding recurring series to 1 year from now for performance
         $maxWindow = gmdate('Y-m-d H:i:s', strtotime('+1 year'));
@@ -144,7 +212,7 @@ class EventRepository
 
         // Index exceptions
         $exceptions = [];
-        foreach ($rawOneOffs as $ev) {
+        foreach ($contextOneOffs as $ev) {
             if ($ev['is_exception'] && $ev['recurring_event_id'] && $ev['original_start_time']) {
                 $key = $ev['recurring_event_id'] . '_' . $ev['original_start_time'];
                 $exceptions[$key] = true;
@@ -158,54 +226,23 @@ class EventRepository
                 $allToResolve[] = $inst;
             }
         }
-        foreach ($rawOneOffs as $ev) {
+        foreach ($contextOneOffs as $ev) {
             $allToResolve[] = $ev;
         }
 
-        $resolved = ScheduleLogic::resolveSchedule($allToResolve);
+        $tagNamesById = $this->getTagNamesById();
+        $resolved = ScheduleLogic::resolveSchedule($allToResolve, $tagNamesById);
 
-        // Only return one-off events (not generated recurring instances, which are shown as series templates in List View)
-        $oneOffSegments = array_filter($resolved, function ($ev) {
-            return empty($ev['is_generated']);
+        // Only return target future/live one-off events (not generated recurring instances)
+        $oneOffSegments = array_filter($resolved, function ($ev) use ($targetIds) {
+            return empty($ev['is_generated']) && isset($ev['id']) && isset($targetIds[(int) $ev['id']]);
         });
 
         if ($tagId === null) {
-            $oneOffSegments = ScheduleLogic::deduplicateSegments(array_values($oneOffSegments));
+            $oneOffSegments = ScheduleLogic::deduplicateSegments(array_values($oneOffSegments), $tagNamesById);
         }
 
-        $oneOffSegments = array_values($oneOffSegments);
-
-        // Batch-fetch aggregated tag_names for all numeric event IDs so fuzzy search & table rendering avoid N+1 queries
-        $eventIds = [];
-        foreach ($oneOffSegments as $ev) {
-            if (isset($ev['id']) && is_numeric($ev['id'])) {
-                $eventIds[(int) $ev['id']] = true;
-            }
-        }
-        $tagMap = [];
-        if (!empty($eventIds)) {
-            $idList = array_keys($eventIds);
-            $placeholders = implode(',', array_fill(0, count($idList), '?'));
-            $stmtTags = $this->pdo->prepare("
-                SELECT et.event_id, GROUP_CONCAT(DISTINCT t.tag_name ORDER BY t.tag_name SEPARATOR ', ') as tag_names
-                FROM event_tags et
-                JOIN tags t ON et.tag_id = t.id
-                WHERE et.event_id IN ($placeholders)
-                GROUP BY et.event_id
-            ");
-            $stmtTags->execute($idList);
-            $tagMap = $stmtTags->fetchAll(PDO::FETCH_KEY_PAIR);
-        }
-
-        foreach ($oneOffSegments as &$ev) {
-            if (!empty($ev['is_modified']) && !empty($ev['tag_name'])) {
-                $ev['tag_names'] = $ev['tag_name'];
-            } else {
-                $evId = isset($ev['id']) ? (int) $ev['id'] : 0;
-                $ev['tag_names'] = $tagMap[$evId] ?? ($ev['tag_name'] ?? '');
-            }
-        }
-        unset($ev);
+        $oneOffSegments = $this->enrichOneOffTagNames(array_values($oneOffSegments), $tagId !== null ? (int) $tagId : null);
 
         usort($oneOffSegments, function ($a, $b) {
             return strcmp($a['start_time'], $b['start_time']);
@@ -215,13 +252,13 @@ class EventRepository
     }
 
     /**
-     * Get past one-off events (and past exceptions) for List View when showing past events.
+     * Get past one-off events (and past exceptions) for List View, with preemption resolved.
      */
     public function getPastOneOffEvents($tagId = null)
     {
         $now = gmdate('Y-m-d H:i:s');
         $sql = "
-            SELECT e.*, 'none' as recurrence_type, a.filename_original, GROUP_CONCAT(DISTINCT t.tag_name ORDER BY t.tag_name SEPARATOR ', ') as tag_names, GROUP_CONCAT(DISTINCT t.id) as tag_ids
+            SELECT e.*, 'none' as recurrence_type, a.filename_original, et.tag_id, t.tag_name
             FROM events e
             LEFT JOIN event_tags et ON e.id = et.event_id
             LEFT JOIN tags t ON et.tag_id = t.id
@@ -231,15 +268,86 @@ class EventRepository
         $params = [$now];
 
         if ($tagId) {
-            $sql .= " AND EXISTS (SELECT 1 FROM event_tags etf WHERE etf.event_id = e.id AND etf.tag_id = ?) ";
+            $sql .= " AND et.tag_id = ? ";
             $params[] = $tagId;
         }
 
-        $sql .= " GROUP BY e.id ORDER BY e.start_time DESC";
-
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute($params);
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $rawPast = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        if (empty($rawPast)) {
+            return [];
+        }
+
+        $pastIds = [];
+        $minStart = $rawPast[0]['start_time'];
+        $maxEnd = $rawPast[0]['end_time'];
+        $minPriority = (int) ($rawPast[0]['priority'] ?? 0);
+        foreach ($rawPast as $ev) {
+            if (isset($ev['id'])) {
+                $pastIds[(int) $ev['id']] = true;
+            }
+            if ($ev['start_time'] < $minStart) $minStart = $ev['start_time'];
+            if ($ev['end_time'] > $maxEnd) $maxEnd = $ev['end_time'];
+            $p = (int) ($ev['priority'] ?? 0);
+            if ($p < $minPriority) $minPriority = $p;
+        }
+
+        // Fetch overlapping context one-offs (including live/future events that overlap past events)
+        $contextOneOffs = $this->fetchOneOffEvents($minStart, $maxEnd, $tagId, false);
+
+        // Limit recurring expansion to 1 year back for performance; only series strictly higher than $minPriority can preempt
+        $minWindow = gmdate('Y-m-d H:i:s', strtotime('-1 year'));
+        $windowStart = ($minStart < $minWindow) ? $minWindow : $minStart;
+
+        $series = $this->fetchRecurringSeries($windowStart, $maxEnd, $tagId, true);
+        $instances = [];
+        foreach ($series as $s) {
+            if ((int) ($s['priority'] ?? 0) <= $minPriority) {
+                continue;
+            }
+            $instances = array_merge($instances, $this->expandRecurrence($s, $windowStart, $maxEnd));
+        }
+
+        // Index exceptions
+        $exceptions = [];
+        foreach ($contextOneOffs as $ev) {
+            if ($ev['is_exception'] && $ev['recurring_event_id'] && $ev['original_start_time']) {
+                $key = $ev['recurring_event_id'] . '_' . $ev['original_start_time'];
+                $exceptions[$key] = true;
+            }
+        }
+
+        $allToResolve = [];
+        foreach ($instances as $inst) {
+            $key = $inst['recurring_event_id'] . '_' . $inst['start_time'];
+            if (!isset($exceptions[$key])) {
+                $allToResolve[] = $inst;
+            }
+        }
+        foreach ($contextOneOffs as $ev) {
+            $allToResolve[] = $ev;
+        }
+
+        $tagNamesById = $this->getTagNamesById();
+        $resolved = ScheduleLogic::resolveSchedule($allToResolve, $tagNamesById);
+
+        $pastSegments = array_filter($resolved, function ($ev) use ($pastIds) {
+            return empty($ev['is_generated']) && isset($ev['id']) && isset($pastIds[(int) $ev['id']]);
+        });
+
+        if ($tagId === null) {
+            $pastSegments = ScheduleLogic::deduplicateSegments(array_values($pastSegments), $tagNamesById);
+        }
+
+        $pastSegments = $this->enrichOneOffTagNames(array_values($pastSegments), $tagId !== null ? (int) $tagId : null);
+
+        usort($pastSegments, function ($a, $b) {
+            return strcmp($b['start_time'], $a['start_time']);
+        });
+
+        return $pastSegments;
     }
 
     /**

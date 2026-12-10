@@ -97,6 +97,7 @@ function buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter
             'is_past' => false,
             'is_ended' => $is_ended,
             'is_modified' => false,
+            'preemption_label' => '',
             'status' => $status,
             'live_tags' => $live_tags,
             'priority' => $prio,
@@ -157,6 +158,8 @@ function buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter
             $tags_csv = implode(',', $ev_tags_array);
         }
 
+        $preemption_label = ScheduleLogic::formatPreemptionSummary($e);
+
         $items[] = [
             'id' => (string) $e['id'],
             'edit_id' => (string) $e['id'],
@@ -165,7 +168,8 @@ function buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter
             'is_exception' => $is_exception,
             'is_past' => $is_past,
             'is_ended' => false,
-            'is_modified' => !empty($e['is_modified']),
+            'is_modified' => !empty($e['is_modified']) || $preemption_label !== '',
+            'preemption_label' => $preemption_label,
             'status' => $status,
             'live_tags' => [],
             'priority' => $prio,
@@ -220,7 +224,13 @@ function getEventTagNames($ev, $pdo, $tag_names_by_id)
         return [];
     }
 
-    if (!empty($ev['is_modified']) && !empty($ev['tag_id']) && isset($tag_names_by_id[$ev['tag_id']])) {
+    if (!empty($ev['is_consolidated'])) {
+        if (!empty($ev['tag_names'])) {
+            return array_values(array_filter(array_map('trim', explode(',', (string) $ev['tag_names'])), function ($v) {
+                return $v !== '';
+            }));
+        }
+    } elseif (!empty($ev['is_modified']) && !empty($ev['tag_id']) && isset($tag_names_by_id[$ev['tag_id']])) {
         return [$tag_names_by_id[$ev['tag_id']]];
     }
 
@@ -499,9 +509,7 @@ if ($view == 'list') {
     $start_utc = (new DateTime($start_month . ' 00:00:00'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
     $end_utc = (new DateTime($end_month . ' 23:59:59'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
 
-    $raw_events = $repo->getEvents($start_utc, $end_utc, $filter_tag);
-    $resolved = ScheduleLogic::resolveSchedule($raw_events);
-    $resolved = ScheduleLogic::deduplicateSegments($resolved);
+    $resolved = $repo->getEvents($start_utc, $end_utc, $filter_tag);
 
     // Group by day
     $month_start_ts = strtotime($start_month);
@@ -537,9 +545,7 @@ if ($view == 'list') {
     $start_utc = (new DateTime($start_week . ' 00:00:00'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
     $end_utc = (new DateTime($end_week . ' 23:59:59'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
 
-    $raw_events = $repo->getEvents($start_utc, $end_utc, $filter_tag);
-    $resolved = ScheduleLogic::resolveSchedule($raw_events);
-    $resolved = ScheduleLogic::deduplicateSegments($resolved);
+    $resolved = $repo->getEvents($start_utc, $end_utc, $filter_tag);
 
     // Group by Date
     $week_dates = [];
@@ -568,9 +574,7 @@ if ($view == 'list') {
     $start_utc = (new DateTime($filter_date . ' 00:00:00'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
     $end_utc = (new DateTime($filter_date . ' 23:59:59'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
 
-    $raw_events = $repo->getEvents($start_utc, $end_utc, $filter_tag);
-    $events = ScheduleLogic::resolveSchedule($raw_events);
-    $events = ScheduleLogic::deduplicateSegments($events);
+    $events = $repo->getEvents($start_utc, $end_utc, $filter_tag);
     $events = ScheduleLogic::fillGaps($events, $filter_date);
 }
 
@@ -926,7 +930,11 @@ if ($view == 'list') {
                                 <?php else: ?>
                                     <?php echo htmlspecialchars($ev['event_name']); ?>
                                 <?php endif; ?>
-                                <?php if (!empty($ev['is_modified'])) echo ' <small style="color:orange;">(Modified)</small>'; ?>
+                                <?php if (!empty($ev['preemption_label'])): ?>
+                                    <br><small class="preempted-label"><?php echo htmlspecialchars($ev['preemption_label']); ?></small>
+                                <?php elseif (!empty($ev['is_modified'])): ?>
+                                    <br><small class="preempted-label">Preempted</small>
+                                <?php endif; ?>
                             </td>
                             <td><?php echo htmlspecialchars($ev['tag_names']); ?></td>
                             <td>
@@ -1048,6 +1056,9 @@ if ($view == 'list') {
                                 $link_url = "edit_event.php?id=" . $ev['id'];
                             }
 
+                            $preemption_label = !$is_gap ? ScheduleLogic::formatPreemptionSummary($ev) : '';
+                            $preempt_title_attr = $preemption_label !== '' ? ' title="' . htmlspecialchars($preemption_label, ENT_QUOTES) . '"' : '';
+
                             if ($status_class === 'status-past' && !$is_gap) {
                                 $start_local = (clone $start_utc)->setTimezone(new DateTimeZone('America/New_York'));
                                 $end_local = (clone $end_utc)->setTimezone(new DateTimeZone('America/New_York'));
@@ -1057,7 +1068,8 @@ if ($view == 'list') {
                                 $ev_tag_names = implode(', ', $ev_tags_array);
                                 $ev_tags_data = implode(',', $ev_tags_array);
 
-                                echo '<div class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '" style="display:flex; justify-content:space-between; align-items:center; gap:4px;">';
+                                echo '<div class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '"' . $preempt_title_attr . '>';
+                                echo '<div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">';
                                 echo '<span class="event-name-stats-clickable" title="Click to view listener statistics" style="cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex-grow:1;" ' .
                                     'data-event-id="' . htmlspecialchars($ev['id']) . '" ' .
                                     'data-event-name="' . htmlspecialchars($ev['event_name'], ENT_QUOTES) . '" ' .
@@ -1071,8 +1083,17 @@ if ($view == 'list') {
                                 echo '</span>';
                                 echo '<a href="' . $link_url . '" title="View event details" style="color:#777; flex-shrink:0; text-decoration:none;"><i class="bi bi-info-circle"></i></a>';
                                 echo '</div>';
+                                if ($preemption_label !== '') {
+                                    echo '<span class="preempted-label month-preempted-label">' . htmlspecialchars($preemption_label) . '</span>';
+                                }
+                                echo '</div>';
                             } else {
-                                echo '<a href="' . $link_url . '" class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '">' . $time . ' ' . $ev['event_name'] . '</a>';
+                                echo '<a href="' . $link_url . '" class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '"' . $preempt_title_attr . '>';
+                                echo '<span class="month-event-title">' . $time . ' ' . htmlspecialchars($ev['event_name']) . '</span>';
+                                if ($preemption_label !== '') {
+                                    echo '<span class="preempted-label month-preempted-label">' . htmlspecialchars($preemption_label) . '</span>';
+                                }
+                                echo '</a>';
                             }
                         }
                     }
@@ -1125,6 +1146,9 @@ if ($view == 'list') {
                                 $link_url = "edit_event.php?id=" . $ev['id'];
                             }
 
+                            $preemption_label = !$is_gap ? ScheduleLogic::formatPreemptionSummary($ev) : '';
+                            $preempt_title_attr = $preemption_label !== '' ? ' title="' . htmlspecialchars($preemption_label, ENT_QUOTES) . '"' : '';
+
                             if ($status_class === 'status-past' && !$is_gap) {
                                 $start_local = (clone $start_utc)->setTimezone(new DateTimeZone('America/New_York'));
                                 $end_local = (clone $end_utc)->setTimezone(new DateTimeZone('America/New_York'));
@@ -1137,11 +1161,11 @@ if ($view == 'list') {
                                 echo '<div class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '" style="padding:5px; margin-bottom:5px;">';
                                 echo '<div style="display:flex; justify-content:space-between; align-items:center;">';
                                 echo '<b>' . $start . '-' . $end . '</b>';
-                                if (!empty($ev['is_modified'])) {
-                                    echo ' <small style="color:orange; font-size:0.75em;">(Preempted)</small>';
-                                }
                                 echo '<a href="' . $link_url . '" title="View event details" style="color:#777; text-decoration:none;"><i class="bi bi-info-circle"></i></a>';
                                 echo '</div>';
+                                if ($preemption_label !== '') {
+                                    echo '<span class="preempted-label week-preempted-label"' . $preempt_title_attr . '>' . htmlspecialchars($preemption_label) . '</span>';
+                                }
                                 echo '<div class="event-name-stats-clickable" title="Click to view listener statistics" style="cursor:pointer; text-decoration:underline; margin-top:3px; word-break:break-word; font-weight:500;" ' .
                                     'data-event-id="' . htmlspecialchars($ev['id']) . '" ' .
                                     'data-event-name="' . htmlspecialchars($ev['event_name'], ENT_QUOTES) . '" ' .
@@ -1155,8 +1179,14 @@ if ($view == 'list') {
                                 echo '</div>';
                                 echo '</div>';
                             } else {
-                                echo '<a href="' . $link_url . '" class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '" style="padding:5px; margin-bottom:5px;">';
-                                echo '<b>' . $start . '-' . $end . '</b><br>' . $ev['event_name'];
+                                echo '<a href="' . $link_url . '" class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '"' . $preempt_title_attr . ' style="padding:5px; margin-bottom:5px;">';
+                                echo '<b>' . $start . '-' . $end . '</b>';
+                                if ($preemption_label !== '') {
+                                    echo '<span class="preempted-label week-preempted-label">' . htmlspecialchars($preemption_label) . '</span>';
+                                } else {
+                                    echo '<br>';
+                                }
+                                echo htmlspecialchars($ev['event_name']);
                                 echo '</a>';
                             }
                         }
@@ -1198,10 +1228,12 @@ if ($view == 'list') {
                         $start = $start_utc->setTimezone(new DateTimeZone('America/New_York'))->format('g:i A');
                         $end = $end_utc->setTimezone(new DateTimeZone('America/New_York'))->format('g:i A');
 
-                        if (isset($ev['type']) && $ev['type'] == 'default_gap') {
+                        $is_gap = isset($ev['type']) && $ev['type'] == 'default_gap';
+                        if ($is_gap) {
                             $status_class = '';
                             $status_label = '';
                         }
+                        $preemption_label = !$is_gap ? ScheduleLogic::formatPreemptionSummary($ev) : '';
                         ?>
                         <div class="day-event priority-<?php echo $ev['priority']; ?> <?php echo $status_class; ?>">
                             <div>
@@ -1211,8 +1243,8 @@ if ($view == 'list') {
                                     <?php if ((int) $ev['priority'] >= ScheduleLogic::PRIORITY_HIGH): ?>
                                         <span class="badge badge-live" style="margin-left:10px; font-size:0.7em;">HIGH PRIORITY</span>
                                     <?php endif; ?>
-                                    <?php if (!empty($ev['is_modified'])): ?>
-                                        <small style="color:orange; font-size:0.7em; margin-left:8px;">(Preempted)</small>
+                                    <?php if ($preemption_label !== ''): ?>
+                                        <small class="preempted-label" style="font-size:0.75em; margin-left:8px;"><?php echo htmlspecialchars($preemption_label); ?></small>
                                     <?php endif; ?>
                                 </div>
                                 <?php

@@ -451,8 +451,10 @@
                 } else {
                     nameCell = escapeHtml(ev.event_name);
                 }
-                if (ev.is_modified) {
-                    nameCell += ' <small style="color:orange;">(Modified)</small>';
+                if (ev.preemption_label) {
+                    nameCell += '<br><small class="preempted-label">' + escapeHtml(ev.preemption_label) + '</small>';
+                } else if (ev.is_modified) {
+                    nameCell += '<br><small class="preempted-label">Preempted</small>';
                 }
 
                 // Times
