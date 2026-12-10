@@ -298,7 +298,9 @@ $intervalPresets = [
                                     aria-expanded="false"
                                     aria-controls="config-panel-<?php echo htmlspecialchars($sid); ?>"
                                 >
-                                    <i class="bi bi-sliders"></i> Configure
+                                    <i class="bi bi-sliders"></i>
+                                    <span class="ext-toggle-label">Configure</span>
+                                    <i class="bi bi-chevron-down ext-toggle-chevron" aria-hidden="true"></i>
                                 </button>
                                 <button
                                     type="button"
@@ -711,12 +713,20 @@ $intervalPresets = [
                                 <?php endforeach; ?>
 
                                 <div class="ext-form-actions">
-                                    <button type="submit" class="btn">
+                                    <button type="submit" class="btn ext-save-config-btn">
                                         <i class="bi bi-save"></i> Save Configuration
                                     </button>
                                     <button type="button" class="btn btn-secondary ext-reset-defaults-btn" data-source="<?php echo htmlspecialchars($sid); ?>">
                                         <i class="bi bi-arrow-counterclockwise"></i> Reset to Defaults
                                     </button>
+                                    <button
+                                        type="button"
+                                        class="btn btn-sm ext-btn-outline ext-collapse-config-btn"
+                                        data-panel-id="config-panel-<?php echo htmlspecialchars($sid); ?>"
+                                    >
+                                        <i class="bi bi-chevron-up" aria-hidden="true"></i> Collapse
+                                    </button>
+                                    <span class="ext-form-feedback" role="status" aria-live="polite" hidden></span>
                                 </div>
                             </form>
                         </section>
@@ -868,6 +878,54 @@ $intervalPresets = [
                 statusBanner.hidden = false;
                 statusBanner.className = 'message ' + (type === 'error' ? 'error' : 'success');
                 statusBanner.textContent = text;
+            }
+
+            function setConfigPanelOpen(card, isOpen) {
+                if (!card) return;
+                const toggleBtn = card.querySelector('.ext-toggle-config-btn');
+                const panelId = toggleBtn ? toggleBtn.getAttribute('aria-controls') : null;
+                const panel = panelId ? document.getElementById(panelId) : card.querySelector('.ext-config-panel');
+                if (!panel) return;
+
+                panel.hidden = !isOpen;
+                if (toggleBtn) {
+                    toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+                    const labelEl = toggleBtn.querySelector('.ext-toggle-label');
+                    if (labelEl) {
+                        labelEl.textContent = isOpen ? 'Hide Config' : 'Configure';
+                    }
+                }
+            }
+
+            function showFormFeedback(form, type, message) {
+                if (!form) return;
+                const el = form.querySelector('.ext-form-feedback');
+                if (!el) return;
+
+                const iconCls = type === 'error'
+                    ? 'bi-exclamation-triangle-fill'
+                    : (type === 'info' ? 'bi-info-circle-fill' : 'bi-check-circle-fill');
+                const variantCls = type === 'error'
+                    ? 'ext-feedback-error'
+                    : (type === 'info' ? 'ext-feedback-info' : 'ext-feedback-success');
+
+                el.hidden = false;
+                el.className = 'ext-form-feedback ' + variantCls;
+                el.innerHTML = '<i class="bi ' + iconCls + '" aria-hidden="true"></i> <span>' + escapeHtml(message) + '</span>';
+
+                // Re-trigger subtle highlight animation so repeated saves give clear visual feedback
+                el.classList.remove('ext-feedback-pop');
+                void el.offsetWidth;
+                el.classList.add('ext-feedback-pop');
+            }
+
+            function clearFormFeedback(form) {
+                if (!form) return;
+                const el = form.querySelector('.ext-form-feedback');
+                if (!el) return;
+                el.hidden = true;
+                el.textContent = '';
+                el.className = 'ext-form-feedback';
             }
 
             async function apiGet(params) {
@@ -1099,6 +1157,7 @@ $intervalPresets = [
             function setAssetControlValue(inputId, assetId, autoLabel) {
                 const inputEl = document.getElementById(inputId);
                 if (!inputEl) return;
+                clearFormFeedback(inputEl.closest('.ext-config-form'));
                 const row = inputEl.closest('.ext-asset-picker-row');
                 const preview = row ? row.querySelector('[data-asset-preview]') : null;
                 const labelEl = row ? row.querySelector('[data-asset-label]') : null;
@@ -1162,12 +1221,20 @@ $intervalPresets = [
 
                 const toggleCfgBtn = e.target.closest('.ext-toggle-config-btn');
                 if (toggleCfgBtn) {
+                    const card = toggleCfgBtn.closest('.ext-source-card');
                     const panelId = toggleCfgBtn.getAttribute('aria-controls');
                     const panel = document.getElementById(panelId);
                     if (!panel) return;
-                    const willOpen = panel.hidden;
-                    panel.hidden = !willOpen;
-                    toggleCfgBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+                    setConfigPanelOpen(card, panel.hidden);
+                    return;
+                }
+
+                const collapseCfgBtn = e.target.closest('.ext-collapse-config-btn');
+                if (collapseCfgBtn) {
+                    const card = collapseCfgBtn.closest('.ext-source-card');
+                    setConfigPanelOpen(card, false);
+                    const toggleBtn = card ? card.querySelector('.ext-toggle-config-btn') : null;
+                    if (toggleBtn) toggleBtn.focus();
                     return;
                 }
 
@@ -1175,6 +1242,7 @@ $intervalPresets = [
                 if (tagPill) {
                     const active = tagPill.classList.toggle('active');
                     tagPill.setAttribute('aria-pressed', active ? 'true' : 'false');
+                    clearFormFeedback(tagPill.closest('.ext-config-form'));
                     return;
                 }
 
@@ -1262,6 +1330,7 @@ $intervalPresets = [
                             }
                         }
                     });
+                    showFormFeedback(form, 'info', 'Reset to defaults — click Save Configuration to apply.');
                     showBanner('success', 'Form reset to plugin defaults. Click "Save Configuration" to persist.');
                     return;
                 }
@@ -1384,14 +1453,29 @@ $intervalPresets = [
                 const presetSel = e.target.closest('.ext-interval-preset');
                 if (presetSel) {
                     const customWrap = document.getElementById(presetSel.dataset.customTarget);
-                    if (!customWrap) return;
-                    if (presetSel.value === 'custom') {
-                        customWrap.hidden = false;
-                    } else {
-                        customWrap.hidden = true;
-                        const customInput = customWrap.querySelector('.ext-interval-custom');
-                        if (customInput) customInput.value = presetSel.value;
+                    if (customWrap) {
+                        if (presetSel.value === 'custom') {
+                            customWrap.hidden = false;
+                        } else {
+                            customWrap.hidden = true;
+                            const customInput = customWrap.querySelector('.ext-interval-custom');
+                            if (customInput) customInput.value = presetSel.value;
+                        }
                     }
+                    clearFormFeedback(presetSel.closest('.ext-config-form'));
+                    return;
+                }
+
+                const changedForm = e.target.closest('.ext-config-form');
+                if (changedForm) {
+                    clearFormFeedback(changedForm);
+                }
+            });
+
+            document.addEventListener('input', (e) => {
+                const editedForm = e.target.closest('.ext-config-form');
+                if (editedForm) {
+                    clearFormFeedback(editedForm);
                 }
             });
 
@@ -1406,6 +1490,7 @@ $intervalPresets = [
                 const presetSel = form.querySelector('.ext-interval-preset');
                 const customInp = form.querySelector('.ext-interval-custom');
                 const submitBtn = form.querySelector('button[type="submit"]');
+                const origSubmitHtml = submitBtn ? submitBtn.innerHTML : '';
 
                 const enabled = enabledCb ? enabledCb.checked : true;
                 const intervalMinutes = (presetSel && presetSel.value !== 'custom')
@@ -1413,7 +1498,10 @@ $intervalPresets = [
                     : Number(customInp ? customInp.value : 1440);
                 const settings = collectFormSettings(form);
 
-                if (submitBtn) submitBtn.disabled = true;
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.innerHTML = '<i class="bi bi-hourglass-split" aria-hidden="true"></i> Saving...';
+                }
                 try {
                     const data = await apiPost({
                         action: 'save_config',
@@ -1423,11 +1511,17 @@ $intervalPresets = [
                         settings: settings
                     });
                     updateCardFromState(data.state);
+                    const timeStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+                    showFormFeedback(form, 'success', 'Configuration saved (' + timeStr + ')');
                     showBanner('success', data.message);
                 } catch (err) {
+                    showFormFeedback(form, 'error', err.message);
                     showBanner('error', err.message);
                 } finally {
-                    if (submitBtn) submitBtn.disabled = false;
+                    if (submitBtn) {
+                        submitBtn.disabled = false;
+                        submitBtn.innerHTML = origSubmitHtml;
+                    }
                 }
             });
 
