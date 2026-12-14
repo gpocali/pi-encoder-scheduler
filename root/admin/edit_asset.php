@@ -1,6 +1,19 @@
 <?php
 require_once 'auth.php';
 require_once '../db_connect.php';
+require_once __DIR__ . '/includes/AssetReplacer.php';
+
+if (!function_exists('formatBytes')) {
+    function formatBytes($bytes, $precision = 2)
+    {
+        $units = array('B', 'KB', 'MB', 'GB', 'TB');
+        $bytes = max((float) $bytes, 0);
+        $pow = floor(($bytes ? log($bytes) : 0) / log(1024));
+        $pow = min($pow, count($units) - 1);
+        $bytes /= pow(1024, $pow);
+        return round($bytes, $precision) . ' ' . $units[$pow];
+    }
+}
 
 $user_id = $_SESSION['user_id'];
 $is_admin = is_admin();
@@ -14,6 +27,7 @@ if ($is_admin || has_role('user')) {
     $stmt->execute([$user_id]);
     $allowed_tag_ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
 }
+$allowed_tag_ints = array_map('intval', $allowed_tag_ids);
 
 $asset_id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
 // Fetch asset with default tag info
@@ -34,7 +48,7 @@ if (!$asset) {
 // Permission Check
 $stmt_tags = $pdo->prepare("SELECT tag_id FROM asset_tags WHERE asset_id = ?");
 $stmt_tags->execute([$asset_id]);
-$current_tag_ids = $stmt_tags->fetchAll(PDO::FETCH_COLUMN);
+$current_tag_ids = array_map('intval', $stmt_tags->fetchAll(PDO::FETCH_COLUMN));
 
 $has_permission = false;
 if ($is_admin)
@@ -43,7 +57,7 @@ elseif ($asset['uploaded_by'] == $user_id)
     $has_permission = true;
 else {
     foreach ($current_tag_ids as $tid) {
-        if (in_array($tid, $allowed_tag_ids)) {
+        if (in_array($tid, $allowed_tag_ints, true)) {
             $has_permission = true;
             break;
         }
@@ -80,55 +94,84 @@ $protection_tooltip = "Cannot delete: " . implode('; ', $protection_reasons);
 $errors = [];
 $success_message = '';
 
-if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    $display_name = trim($_POST['display_name']);
-    $tag_ids = $_POST['tag_ids'] ?? [];
-
-    // DEBUG LOGGING
-    error_log("Edit Asset POST: " . print_r($_POST, true));
-    error_log("Allowed Tags: " . print_r($allowed_tag_ids, true));
-    error_log("Selected Tags: " . print_r($tag_ids, true));
-
-    if (empty($display_name)) {
-        $errors[] = "Display Name is required.";
-    }
-
-    // Validate Tags
-    foreach ($tag_ids as $tid) {
-        if (!in_array((int)$tid, array_map('intval', $allowed_tag_ids))) {
-            $errors[] = "You do not have permission for one or more selected tags.";
-            break;
-        }
-    }
-
-    if (empty($errors)) {
-        $pdo->prepare("UPDATE assets SET display_name = ? WHERE id = ?")->execute([$display_name, $asset_id]);
-        $asset['display_name'] = $display_name;
-
-        // Update Tags
-        $pdo->prepare("DELETE FROM asset_tags WHERE asset_id = ?")->execute([$asset_id]);
-        $stmt_ins = $pdo->prepare("INSERT INTO asset_tags (asset_id, tag_id) VALUES (?, ?)");
-        foreach ($tag_ids as $tid) {
-            $stmt_ins->execute([$asset_id, $tid]);
-        }
-
+if (isset($_GET['saved'])) {
+    if ($_GET['saved'] === 'replaced') {
+        $success_message = "Asset file replaced and changes saved. All linked events and defaults now use the new graphic.";
+    } elseif ($_GET['saved'] === 'updated') {
         $success_message = "Asset updated.";
-        // Refresh current tags
-        $stmt_tags->execute([$asset_id]);
-        $current_tag_ids = $stmt_tags->fetchAll(PDO::FETCH_COLUMN);
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    if (empty($_POST) && empty($_FILES) && isset($_SERVER['CONTENT_LENGTH']) && (int) $_SERVER['CONTENT_LENGTH'] > 0) {
+        $errors[] = "Uploaded file exceeds the server's maximum upload size limit.";
+    } else {
+        $display_name = trim((string) ($_POST['display_name'] ?? ''));
+        $raw_tag_ids = is_array($_POST['tag_ids'] ?? null) ? $_POST['tag_ids'] : [];
+        $tag_ids = array_values(array_unique(array_filter(array_map('intval', $raw_tag_ids), static function ($t) {
+            return $t > 0;
+        })));
+
+        if ($display_name === '') {
+            $errors[] = "Display Name is required.";
+        }
+
+        // Validate Tags
+        foreach ($tag_ids as $tid) {
+            if (!in_array($tid, $allowed_tag_ints, true)) {
+                $errors[] = "You do not have permission for one or more selected tags.";
+                break;
+            }
+        }
+
+        $has_replacement_file = isset($_FILES['replacement_file'])
+            && (int) ($_FILES['replacement_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+
+        if (empty($errors) && $has_replacement_file) {
+            $replacer = new AssetReplacer($pdo);
+            $replace_result = $replacer->replaceAssetFile($asset_id, $_FILES['replacement_file'], $tag_ids, (int) $user_id);
+            if (empty($replace_result['success'])) {
+                $errors[] = $replace_result['error'] ?? 'Failed to replace asset file.';
+            }
+        }
+
+        if (empty($errors)) {
+            $pdo->prepare("UPDATE assets SET display_name = ? WHERE id = ?")->execute([$display_name, $asset_id]);
+
+            // Update Tags
+            $pdo->prepare("DELETE FROM asset_tags WHERE asset_id = ?")->execute([$asset_id]);
+            $stmt_ins = $pdo->prepare("INSERT INTO asset_tags (asset_id, tag_id) VALUES (?, ?)");
+            foreach ($tag_ids as $tid) {
+                $stmt_ins->execute([$asset_id, $tid]);
+            }
+
+            header("Location: edit_asset.php?id=" . $asset_id . "&saved=" . ($has_replacement_file ? 'replaced' : 'updated'));
+            exit;
+        }
+
+        // Preserve user edits on validation/upload failure
+        if ($display_name !== '') {
+            $asset['display_name'] = $display_name;
+        }
+        $current_tag_ids = $tag_ids;
     }
 }
 
 // Fetch all tags for selection
-if (!empty($allowed_tag_ids)) {
-    $in_clause = implode(',', array_fill(0, count($allowed_tag_ids), '?'));
+if (!empty($allowed_tag_ints)) {
+    $in_clause = implode(',', array_fill(0, count($allowed_tag_ints), '?'));
     $stmt_all_tags = $pdo->prepare("SELECT * FROM tags WHERE id IN ($in_clause) ORDER BY tag_name");
-    $stmt_all_tags->execute($allowed_tag_ids);
+    $stmt_all_tags->execute($allowed_tag_ints);
     $all_tags = $stmt_all_tags->fetchAll(PDO::FETCH_ASSOC);
 } else {
     $all_tags = [];
 }
 
+$version_param = !empty($asset['md5_hash']) ? '&v=' . urlencode((string) $asset['md5_hash']) : '';
+$current_file_url = 'serve_asset.php?id=' . (int) $asset['id'] . $version_param;
+$current_mime = (string) ($asset['mime_type'] ?? '');
+$is_image = strpos($current_mime, 'image') !== false;
+$is_video = strpos($current_mime, 'video') !== false;
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -145,49 +188,75 @@ if (!empty($allowed_tag_ids)) {
     <div class="container">
         <div style="margin-bottom: 20px;">
             <a href="manage_assets.php" style="color:var(--accent-color); text-decoration:none;">
-                <i class="fas fa-arrow-left"></i> Back to Assets
+                <i class="bi bi-arrow-left"></i> Back to Assets
             </a>
         </div>
         <div style="display:flex; align-items:center; gap:15px; margin-bottom: 20px;">
             <h1 style="margin:0;">Edit Asset</h1>
             <?php if ($has_permission): ?>
-                    <?php if ($is_protected): ?>
-                            <button type="button" class="btn-delete" disabled 
-                                    title="<?php echo htmlspecialchars($protection_tooltip); ?>"
-                                    style="padding: 5px 10px; font-size: 0.8em; width:auto; opacity: 0.5; cursor: not-allowed;">Delete Asset</button>
-                    <?php else: ?>
-                            <form action="manage_assets.php" method="POST"
-                                onsubmit="return confirm('Delete this asset? This cannot be undone.');" style="margin:0;">
-                                <input type="hidden" name="action" value="delete_asset">
-                                <input type="hidden" name="asset_id" value="<?php echo $asset['id']; ?>">
-                                <button type="submit" class="btn-delete" style="padding: 5px 10px; font-size: 0.8em; width:auto;">Delete
-                                    Asset</button>
-                            </form>
-                    <?php endif; ?>
+                <?php if ($is_protected): ?>
+                    <button type="button" class="btn-delete" disabled
+                        title="<?php echo htmlspecialchars($protection_tooltip); ?>"
+                        style="padding: 5px 10px; font-size: 0.8em; width:auto; opacity: 0.5; cursor: not-allowed;">Delete Asset</button>
+                <?php else: ?>
+                    <form action="manage_assets.php" method="POST"
+                        onsubmit="return confirm('Delete this asset? This cannot be undone.');" style="margin:0;">
+                        <input type="hidden" name="action" value="delete_asset">
+                        <input type="hidden" name="asset_id" value="<?php echo (int) $asset['id']; ?>">
+                        <button type="submit" class="btn-delete" style="padding: 5px 10px; font-size: 0.8em; width:auto;">Delete
+                            Asset</button>
+                    </form>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
 
         <?php if (!empty($errors)): ?>
-                <div class="message error">
-                    <ul><?php foreach ($errors as $e)
-                        echo "<li>$e</li>"; ?></ul>
-                </div>
+            <div class="message error">
+                <ul><?php foreach ($errors as $e): ?>
+                        <li><?php echo htmlspecialchars($e); ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            </div>
         <?php endif; ?>
         <?php if ($success_message): ?>
-                <div class="message success"><?php echo $success_message; ?></div>
+            <div class="message success"><?php echo htmlspecialchars($success_message); ?></div>
         <?php endif; ?>
 
         <div class="card">
-            <form method="POST">
-                <div class="form-group">
-                    <label>Original Filename (Read-only)</label>
-                    <input type="text" value="<?php echo htmlspecialchars($asset['filename_original']); ?>" readonly
-                        disabled style="opacity:0.7;">
+            <div class="asset-edit-overview">
+                <div class="asset-edit-preview">
+                    <?php if ($is_image): ?>
+                        <img src="<?php echo htmlspecialchars($current_file_url, ENT_QUOTES); ?>" alt="<?php echo htmlspecialchars($asset['display_name'] ?? $asset['filename_original']); ?>">
+                    <?php elseif ($is_video): ?>
+                        <video src="<?php echo htmlspecialchars($current_file_url, ENT_QUOTES); ?>" controls muted></video>
+                    <?php else: ?>
+                        <span style="color:#777;">No Preview</span>
+                    <?php endif; ?>
                 </div>
+                <div class="asset-edit-meta">
+                    <h3 style="margin:0 0 8px 0;">Current Graphic</h3>
+                    <div class="asset-meta-line"><strong>Original Filename:</strong> <?php echo htmlspecialchars((string) $asset['filename_original']); ?></div>
+                    <div class="asset-meta-line"><strong>File Size:</strong> <?php echo htmlspecialchars(formatBytes($asset['size_bytes'] ?? 0)); ?></div>
+                    <div class="asset-meta-line"><strong>MIME Type:</strong> <?php echo htmlspecialchars($current_mime !== '' ? $current_mime : 'Unknown'); ?></div>
+                    <?php if ($is_protected): ?>
+                        <div class="asset-usage-note">
+                            <strong><i class="bi bi-link-45deg"></i> Currently Linked:</strong>
+                            <?php echo htmlspecialchars(implode('; ', $protection_reasons)); ?>.
+                            Replacing the file below automatically updates all linked events and defaults without relinking.
+                        </div>
+                    <?php else: ?>
+                        <div class="asset-usage-note asset-usage-note-neutral">
+                            Replacing the file updates the graphic everywhere this asset entry is referenced while keeping its name and tags.
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </div>
+
+            <form method="POST" enctype="multipart/form-data" id="editAssetForm">
                 <div class="form-group">
-                    <label>Display Name</label>
-                    <input type="text" name="display_name"
-                        value="<?php echo htmlspecialchars($asset['display_name'] ?? $asset['filename_original']); ?>"
+                    <label for="display_name">Display Name</label>
+                    <input type="text" id="display_name" name="display_name"
+                        value="<?php echo htmlspecialchars((string) ($asset['display_name'] ?? $asset['filename_original'])); ?>"
                         required>
                 </div>
 
@@ -195,19 +264,41 @@ if (!empty($allowed_tag_ids)) {
                     <label>Tags</label>
                     <div class="tag-toggle-group">
                         <?php foreach ($all_tags as $tag): ?>
-                                <label class="tag-toggle <?php echo in_array($tag['id'], $current_tag_ids) ? 'active' : ''; ?>">
-                                    <?php echo htmlspecialchars($tag['tag_name']); ?>
-                                    <input type="checkbox" name="tag_ids[]" value="<?php echo $tag['id']; ?>"
-                                        onchange="this.closest('.tag-toggle').classList.toggle('active', this.checked)"
-                                        <?php echo in_array($tag['id'], $current_tag_ids) ? 'checked' : ''; ?>>
-                                </label>
+                            <label class="tag-toggle <?php echo in_array((int) $tag['id'], $current_tag_ids, true) ? 'active' : ''; ?>">
+                                <?php echo htmlspecialchars($tag['tag_name']); ?>
+                                <input type="checkbox" name="tag_ids[]" value="<?php echo (int) $tag['id']; ?>"
+                                    onchange="this.closest('.tag-toggle').classList.toggle('active', this.checked)"
+                                    <?php echo in_array((int) $tag['id'], $current_tag_ids, true) ? 'checked' : ''; ?>>
+                            </label>
                         <?php endforeach; ?>
                     </div>
                 </div>
 
-                <div style="display:flex; gap:10px;">
-                    <button type="submit" class="btn" style="width:100%;">Save Changes</button>
+                <div class="form-group">
+                    <label for="replacement_file">Replace Underlying File (Optional)</label>
+                    <p class="asset-replace-hint">
+                        Upload a new graphic or video to substitute for the current file. The asset's name, ID, tags, and all linked events or default assignments remain intact.
+                    </p>
+                    <div id="replace-drop-zone" class="asset-replace-dropzone" role="button" tabindex="0"
+                        aria-label="Choose a replacement file by clicking, pressing Enter, or dragging and dropping">
+                        <i class="bi bi-arrow-repeat" style="font-size:1.8em; color:var(--accent-color);"></i>
+                        <div style="margin-top:6px; font-weight:bold; color:#fff;">Drag &amp; drop a new file here, or click to browse</div>
+                        <div style="margin-top:4px; font-size:0.85em; color:#aaa;">Supports images and video files</div>
+                    </div>
+                    <input type="file" name="replacement_file" id="replacement_file" accept="image/*,video/*" style="display:none;">
 
+                    <div id="replacement-preview-box" class="asset-replace-preview" hidden>
+                        <div id="replacement-preview-media" class="asset-replace-preview-media"></div>
+                        <div class="asset-replace-preview-info">
+                            <div id="replacement-file-name" style="font-weight:bold; word-break:break-word;"></div>
+                            <div id="replacement-file-size" style="font-size:0.85em; color:#aaa; margin-top:2px;"></div>
+                            <button type="button" id="clear-replacement-btn" class="btn btn-sm btn-secondary" style="margin-top:8px;">Clear Selection</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div style="display:flex; gap:10px;">
+                    <button type="submit" id="saveAssetBtn" class="btn" style="width:100%;">Save Changes</button>
                 </div>
             </form>
         </div>
@@ -219,6 +310,118 @@ if (!empty($allowed_tag_ids)) {
             });
         }
         window.addEventListener('pageshow', syncEditAssetTagToggles);
+
+        (function () {
+            const dropZone = document.getElementById('replace-drop-zone');
+            const fileInput = document.getElementById('replacement_file');
+            const previewBox = document.getElementById('replacement-preview-box');
+            const previewMedia = document.getElementById('replacement-preview-media');
+            const fileNameEl = document.getElementById('replacement-file-name');
+            const fileSizeEl = document.getElementById('replacement-file-size');
+            const clearBtn = document.getElementById('clear-replacement-btn');
+            const submitBtn = document.getElementById('saveAssetBtn');
+            const form = document.getElementById('editAssetForm');
+            let currentObjectUrl = null;
+
+            function formatClientBytes(bytes) {
+                if (!bytes || bytes <= 0) return '0 B';
+                const units = ['B', 'KB', 'MB', 'GB'];
+                const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+                return (bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2) + ' ' + units[i];
+            }
+
+            function revokeCurrentUrl() {
+                if (currentObjectUrl) {
+                    URL.revokeObjectURL(currentObjectUrl);
+                    currentObjectUrl = null;
+                }
+            }
+
+            function updateReplacementPreview() {
+                revokeCurrentUrl();
+                previewMedia.innerHTML = '';
+
+                const file = fileInput.files && fileInput.files[0];
+                if (!file) {
+                    previewBox.hidden = true;
+                    submitBtn.textContent = 'Save Changes';
+                    return;
+                }
+
+                fileNameEl.textContent = file.name;
+                fileSizeEl.textContent = formatClientBytes(file.size) + (file.type ? ' · ' + file.type : '');
+
+                if (file.type && file.type.startsWith('image/')) {
+                    currentObjectUrl = URL.createObjectURL(file);
+                    const img = document.createElement('img');
+                    img.src = currentObjectUrl;
+                    img.alt = file.name;
+                    previewMedia.appendChild(img);
+                } else if (file.type && file.type.startsWith('video/')) {
+                    currentObjectUrl = URL.createObjectURL(file);
+                    const video = document.createElement('video');
+                    video.src = currentObjectUrl;
+                    video.controls = true;
+                    video.muted = true;
+                    previewMedia.appendChild(video);
+                } else {
+                    const span = document.createElement('span');
+                    span.style.color = '#aaa';
+                    span.textContent = 'Selected file ready to upload';
+                    previewMedia.appendChild(span);
+                }
+
+                previewBox.hidden = false;
+                submitBtn.textContent = 'Replace File & Save Changes';
+            }
+
+            dropZone.addEventListener('click', function () {
+                fileInput.click();
+            });
+
+            dropZone.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInput.click();
+                }
+            });
+
+            dropZone.addEventListener('dragover', function (e) {
+                e.preventDefault();
+                dropZone.classList.add('is-dragover');
+            });
+
+            dropZone.addEventListener('dragleave', function () {
+                dropZone.classList.remove('is-dragover');
+            });
+
+            dropZone.addEventListener('drop', function (e) {
+                e.preventDefault();
+                dropZone.classList.remove('is-dragover');
+                if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    const dt = new DataTransfer();
+                    dt.items.add(e.dataTransfer.files[0]);
+                    fileInput.files = dt.files;
+                    updateReplacementPreview();
+                }
+            });
+
+            fileInput.addEventListener('change', updateReplacementPreview);
+
+            clearBtn.addEventListener('click', function () {
+                fileInput.value = '';
+                updateReplacementPreview();
+            });
+
+            form.addEventListener('submit', function () {
+                if (fileInput.files && fileInput.files.length > 0) {
+                    submitBtn.disabled = true;
+                    submitBtn.textContent = 'Uploading & Saving...';
+                }
+            });
+
+            window.addEventListener('beforeunload', revokeCurrentUrl);
+        })();
     </script>
 </body>
 

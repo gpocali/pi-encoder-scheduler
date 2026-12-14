@@ -304,16 +304,17 @@ if (!function_exists('formatBytes')) {
                     data-events="<?php echo htmlspecialchars(strtolower($events_list_str)); ?>"
                     style="padding: 1em; margin-bottom: 0; display: flex; flex-direction: column; height: 100%; box-sizing: border-box;">
                     <?php
-                    $file_url = 'serve_asset.php?id=' . $asset['id'];
+                    $version_param = !empty($asset['md5_hash']) ? '&v=' . urlencode($asset['md5_hash']) : '';
+                    $file_url = 'serve_asset.php?id=' . $asset['id'] . $version_param;
                     $is_image = strpos($asset['mime_type'], 'image') !== false;
                     $is_video = strpos($asset['mime_type'], 'video') !== false;
                     ?>
-                    <div onclick="showPreview('<?php echo $file_url; ?>', '<?php echo $asset['mime_type']; ?>')"
+                    <div onclick="showPreview('<?php echo htmlspecialchars($file_url, ENT_QUOTES); ?>', '<?php echo htmlspecialchars($asset['mime_type'], ENT_QUOTES); ?>')"
                         style="aspect-ratio: 16/9; width: 100%; background: #000; display: flex; align-items: center; justify-content: center; margin-bottom: 10px; overflow: hidden; border-radius: 4px; cursor: pointer;">
                         <?php if ($is_image): ?>
-                            <img src="<?php echo $file_url; ?>" style="width: 100%; height: 100%; object-fit: cover;">
+                            <img src="<?php echo htmlspecialchars($file_url, ENT_QUOTES); ?>" style="width: 100%; height: 100%; object-fit: cover;">
                         <?php elseif ($is_video): ?>
-                            <video src="<?php echo $file_url; ?>" style="width: 100%; height: 100%; object-fit: cover;"></video>
+                            <video src="<?php echo htmlspecialchars($file_url, ENT_QUOTES); ?>" style="width: 100%; height: 100%; object-fit: cover;"></video>
                         <?php else: ?>
                             <span style="color: #777;">No Preview</span>
                         <?php endif; ?>
