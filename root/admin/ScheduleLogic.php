@@ -605,6 +605,58 @@ class ScheduleLogic
     }
 
     /**
+     * Returns true when an event started before the given local date (00:00:00)
+     * and continues into that date.
+     */
+    public static function isCarryoverEventForDate(
+        array $ev,
+        string $dateStr,
+        string $timezone = 'America/New_York'
+    ): bool {
+        if (($ev['type'] ?? '') === 'default_gap') {
+            return false;
+        }
+        $startStr = (string) ($ev['start_time'] ?? '');
+        $endStr = (string) ($ev['end_time'] ?? '');
+        if ($startStr === '' || $endStr === '') {
+            return false;
+        }
+
+        $tzUtc = new DateTimeZone('UTC');
+        $tzLocal = new DateTimeZone($timezone);
+
+        $startLocal = (new DateTime($startStr, $tzUtc))->setTimezone($tzLocal);
+        $endLocal = (new DateTime($endStr, $tzUtc))->setTimezone($tzLocal);
+        $dayStartLocal = new DateTime($dateStr . ' 00:00:00', $tzLocal);
+
+        return $startLocal < $dayStartLocal && $endLocal > $dayStartLocal;
+    }
+
+    /**
+     * Formats an event name for a specific local date, appending " (cont'd.)"
+     * when the event carries over from an earlier day.
+     */
+    public static function formatEventNameForDate(
+        array $ev,
+        string $dateStr,
+        string $timezone = 'America/New_York'
+    ): string {
+        $name = (string) ($ev['event_name'] ?? '');
+        if ($name === '') {
+            return '';
+        }
+
+        if (
+            self::isCarryoverEventForDate($ev, $dateStr, $timezone) &&
+            !preg_match('/\(cont\'d\.?\)\s*$/i', $name)
+        ) {
+            return $name . " (cont'd.)";
+        }
+
+        return $name;
+    }
+
+    /**
      * Fills gaps in the schedule with "Default - Unscheduled" events.
      * 
      * @param array $events List of events for the day.

@@ -541,6 +541,170 @@ if ($pipelineOk) {
 }
 echo "------------------------------------------------\n";
 
+function runCarryoverTest(string $name, callable $assertFn)
+{
+    global $passCount, $failCount;
+    echo "Running Test: $name\n";
+    $err = $assertFn();
+    if ($err === null) {
+        $passCount++;
+        echo "PASS\n";
+    } else {
+        $failCount++;
+        echo "FAIL: $err\n";
+    }
+    echo "------------------------------------------------\n";
+}
+
+// Carryover 1: Same-day event (EST, UTC-5)
+runCarryoverTest('Carryover: Same-day event is not carryover', function (): ?string {
+    $ev = [
+        'event_name' => 'Afternoon Show',
+        'start_time' => '2025-01-13 18:00:00', // 1:00 PM EST Mon
+        'end_time' => '2025-01-13 20:00:00',   // 3:00 PM EST Mon
+    ];
+    if (ScheduleLogic::isCarryoverEventForDate($ev, '2025-01-13')) {
+        return 'Same-day event should not be carryover on 2025-01-13';
+    }
+    $formatted = ScheduleLogic::formatEventNameForDate($ev, '2025-01-13');
+    if ($formatted !== 'Afternoon Show') {
+        return "Expected 'Afternoon Show', got '$formatted'";
+    }
+    return null;
+});
+
+// Carryover 2: Overnight event (Monday evening -> Tuesday morning)
+runCarryoverTest('Carryover: Overnight Monday evening to Tuesday morning', function (): ?string {
+    $ev = [
+        'event_name' => 'Late Night Jazz',
+        'start_time' => '2025-01-14 03:00:00', // Mon Jan 13 10:00 PM EST
+        'end_time' => '2025-01-14 07:00:00',   // Tue Jan 14 02:00 AM EST
+    ];
+    if (ScheduleLogic::isCarryoverEventForDate($ev, '2025-01-13')) {
+        return 'Should not be carryover on start day (2025-01-13)';
+    }
+    if (!ScheduleLogic::isCarryoverEventForDate($ev, '2025-01-14')) {
+        return 'Should be carryover on continuation day (2025-01-14)';
+    }
+    if (ScheduleLogic::formatEventNameForDate($ev, '2025-01-13') !== 'Late Night Jazz') {
+        return 'Start day name should remain unchanged';
+    }
+    $tueName = ScheduleLogic::formatEventNameForDate($ev, '2025-01-14');
+    if ($tueName !== "Late Night Jazz (cont'd.)") {
+        return "Expected \"Late Night Jazz (cont'd.)\", got '$tueName'";
+    }
+    return null;
+});
+
+// Carryover 3: Event ending exactly at local midnight
+runCarryoverTest('Carryover: Event ending exactly at local midnight', function (): ?string {
+    $ev = [
+        'event_name' => 'Midnight Sign-Off',
+        'start_time' => '2025-01-14 03:00:00', // Mon Jan 13 10:00 PM EST
+        'end_time' => '2025-01-14 05:00:00',   // Tue Jan 14 00:00 AM EST
+    ];
+    if (ScheduleLogic::isCarryoverEventForDate($ev, '2025-01-13')) {
+        return 'Should not be carryover on 2025-01-13';
+    }
+    if (ScheduleLogic::isCarryoverEventForDate($ev, '2025-01-14')) {
+        return 'Event ending exactly at midnight should not be carryover on 2025-01-14';
+    }
+    return null;
+});
+
+// Carryover 4: Event starting exactly at local midnight
+runCarryoverTest('Carryover: Event starting exactly at local midnight', function (): ?string {
+    $ev = [
+        'event_name' => 'Midnight Start',
+        'start_time' => '2025-01-14 05:00:00', // Tue Jan 14 00:00 AM EST
+        'end_time' => '2025-01-14 07:00:00',   // Tue Jan 14 02:00 AM EST
+    ];
+    if (ScheduleLogic::isCarryoverEventForDate($ev, '2025-01-14')) {
+        return 'Event starting at midnight should not be carryover on 2025-01-14';
+    }
+    return null;
+});
+
+// Carryover 5: Multi-day (3-day) event
+runCarryoverTest('Carryover: Multi-day 3-day event', function (): ?string {
+    $ev = [
+        'event_name' => 'Radiothon',
+        'start_time' => '2025-01-13 23:00:00', // Mon Jan 13 6:00 PM EST
+        'end_time' => '2025-01-15 17:00:00',   // Wed Jan 15 12:00 PM EST
+    ];
+    if (ScheduleLogic::isCarryoverEventForDate($ev, '2025-01-13')) {
+        return 'Day 1 should not be carryover';
+    }
+    if (!ScheduleLogic::isCarryoverEventForDate($ev, '2025-01-14')) {
+        return 'Day 2 should be carryover';
+    }
+    if (!ScheduleLogic::isCarryoverEventForDate($ev, '2025-01-15')) {
+        return 'Day 3 should be carryover';
+    }
+    if (ScheduleLogic::formatEventNameForDate($ev, '2025-01-15') !== "Radiothon (cont'd.)") {
+        return 'Day 3 name should include (cont\'d.)';
+    }
+    return null;
+});
+
+// Carryover 6: default_gap entries are never carryover
+runCarryoverTest('Carryover: default_gap never marked carryover', function (): ?string {
+    $ev = [
+        'type' => 'default_gap',
+        'event_name' => 'Default - Unscheduled',
+        'start_time' => '2025-01-14 03:00:00',
+        'end_time' => '2025-01-14 07:00:00',
+    ];
+    if (ScheduleLogic::isCarryoverEventForDate($ev, '2025-01-14')) {
+        return 'default_gap should never be carryover';
+    }
+    if (ScheduleLogic::formatEventNameForDate($ev, '2025-01-14') !== 'Default - Unscheduled') {
+        return 'default_gap name should remain unchanged';
+    }
+    return null;
+});
+
+// Carryover 7: Existing (cont'd.) suffix is not doubled
+runCarryoverTest("Carryover: Existing (cont'd.) suffix is not doubled", function (): ?string {
+    $ev = [
+        'event_name' => "Special Show (cont'd.)",
+        'start_time' => '2025-01-14 03:00:00',
+        'end_time' => '2025-01-14 07:00:00',
+    ];
+    $formatted = ScheduleLogic::formatEventNameForDate($ev, '2025-01-14');
+    if ($formatted !== "Special Show (cont'd.)") {
+        return "Expected single suffix, got '$formatted'";
+    }
+    return null;
+});
+
+// Carryover 8: DST spring-forward boundary (2025-03-08 EST -> 2025-03-09 EDT)
+runCarryoverTest('Carryover: DST spring-forward boundary (2025-03-08 -> 2025-03-09)', function (): ?string {
+    // 2025-03-09 04:00:00 UTC = Sat Mar 8 11:00 PM EST
+    // 2025-03-09 07:00:00 UTC = Sun Mar 9 03:00 AM EDT (after 2am spring-forward)
+    $ev = [
+        'event_name' => 'DST Overnight',
+        'start_time' => '2025-03-09 04:00:00',
+        'end_time' => '2025-03-09 07:00:00',
+    ];
+    if (ScheduleLogic::isCarryoverEventForDate($ev, '2025-03-08')) {
+        return 'Should not be carryover on 2025-03-08';
+    }
+    if (!ScheduleLogic::isCarryoverEventForDate($ev, '2025-03-09')) {
+        return 'Should be carryover on 2025-03-09';
+    }
+    // Event ending at exact local midnight (2025-03-09 05:00:00 UTC = Sun Mar 9 00:00 EST)
+    $exactMidnight = [
+        'event_name' => 'Exact Midnight',
+        'start_time' => '2025-03-09 04:00:00',
+        'end_time' => '2025-03-09 05:00:00',
+    ];
+    if (ScheduleLogic::isCarryoverEventForDate($exactMidnight, '2025-03-09')) {
+        return 'Exact midnight ending on DST day should not be carryover';
+    }
+    return null;
+});
+
 echo "Summary: $passCount passed, $failCount failed\n";
 if ($failCount > 0) {
     exit(1);

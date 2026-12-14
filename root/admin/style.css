@@ -384,6 +384,7 @@ footer {
 .cal-day {
     background: var(--card-bg);
     min-height: 120px;
+    min-width: 0;
     padding: 5px;
 }
 
@@ -493,8 +494,14 @@ footer {
 .week-col {
     background: var(--card-bg);
     min-height: 400px;
+    min-width: 0;
     padding: 10px;
     border-radius: 4px;
+}
+
+.week-col .cal-event {
+    white-space: normal;
+    overflow-wrap: break-word;
 }
 
 nav.pagination,
@@ -1700,6 +1707,34 @@ dialog.ext-dialog::backdrop {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.month-event-title.is-carryover,
+.month-stats-trigger {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.month-stats-trigger {
+    cursor: pointer;
+    flex-grow: 1;
+}
+
+.month-event-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.carryover-suffix {
+    font-style: italic;
+    font-weight: 400;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .month-preempted-label {

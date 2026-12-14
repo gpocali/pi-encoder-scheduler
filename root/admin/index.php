@@ -1226,15 +1226,19 @@ foreach ($schedule_conflicts as $sc) {
                 for ($i = 0; $i < $first_day; $i++)
                     echo '<div class="cal-day" style="background:#1a1a1a;"></div>';
 
+                $tz_utc = new DateTimeZone('UTC');
+                $tz_ny = new DateTimeZone('America/New_York');
+                $now_utc = new DateTime('now', $tz_utc);
+
                 for ($d = 1; $d <= $days_in_month; $d++) {
+                    $day_date_str = sprintf('%04d-%02d-%02d', (int) $year, (int) $month, $d);
                     $is_today = ($d == date('j') && $month == date('m') && $year == date('Y'));
                     echo '<div class="cal-day' . ($is_today ? ' current-day' : '') . '">';
                     echo '<div class="cal-date">' . $d . '</div>';
                     if (isset($events[$d])) {
                         foreach ($events[$d] as $ev) {
-                            $start_utc = new DateTime($ev['start_time'], new DateTimeZone('UTC'));
-                            $end_utc = new DateTime($ev['end_time'], new DateTimeZone('UTC'));
-                            $now_utc = new DateTime('now', new DateTimeZone('UTC'));
+                            $start_utc = new DateTime($ev['start_time'], $tz_utc);
+                            $end_utc = new DateTime($ev['end_time'], $tz_utc);
 
                             $status_class = 'status-future';
                             if ($end_utc < $now_utc) {
@@ -1243,43 +1247,63 @@ foreach ($schedule_conflicts as $sc) {
                                 $status_class = 'status-live';
                             }
 
-                            $time_obj = $start_utc->setTimezone(new DateTimeZone('America/New_York'));
-                            $time = $time_obj->format('H:i');
+                            $start_local = (clone $start_utc)->setTimezone($tz_ny);
+                            $end_local = (clone $end_utc)->setTimezone($tz_ny);
+                            $time = $start_local->format('H:i');
 
                             $is_gap = isset($ev['type']) && $ev['type'] == 'default_gap';
                             if ($is_gap) {
                                 // Month view date construction
-                                $this_date = date('Y-m-d', strtotime("$start_month + " . ($d - 1) . " days"));
-                                $link_url = "create_event.php?start_date=" . $this_date . "&start_time=" . $time;
+                                $link_url = "create_event.php?start_date=" . $day_date_str . "&start_time=" . $time;
                                 $status_class = ''; // No status for gaps
                             } else {
                                 $link_url = "edit_event.php?id=" . $ev['id'];
                             }
 
+                            $raw_event_name = (string) ($ev['event_name'] ?? '');
+                            $is_carryover = !$is_gap && ScheduleLogic::isCarryoverEventForDate($ev, $day_date_str);
+                            $display_event_name = $is_carryover
+                                ? ScheduleLogic::formatEventNameForDate($ev, $day_date_str)
+                                : $raw_event_name;
+                            $show_carryover_suffix = $is_carryover && ($display_event_name !== $raw_event_name);
+
                             $preemption_label = !$is_gap ? ScheduleLogic::formatPreemptionSummary($ev) : '';
-                            $preempt_title_attr = $preemption_label !== '' ? ' title="' . htmlspecialchars($preemption_label, ENT_QUOTES) . '"' : '';
+                            $title_parts = [];
+                            if ($is_carryover) {
+                                $title_parts[] = $display_event_name . ' (' . $start_local->format('D, M j, g:i A') . ' – ' . $end_local->format('D, M j, g:i A') . ')';
+                            }
+                            if ($preemption_label !== '') {
+                                $title_parts[] = $preemption_label;
+                            }
+                            $event_title_attr = !empty($title_parts)
+                                ? ' title="' . htmlspecialchars(implode(' | ', $title_parts), ENT_QUOTES) . '"'
+                                : '';
 
                             if ($status_class === 'status-past' && !$is_gap) {
-                                $start_local = (clone $start_utc)->setTimezone(new DateTimeZone('America/New_York'));
-                                $end_local = (clone $end_utc)->setTimezone(new DateTimeZone('America/New_York'));
                                 $start_display_str = $start_local->format('D, M j, Y g:i A');
-                                $end_display_str = $end_local->format('g:i A');
+                                $end_display_str = ($start_local->format('Y-m-d') !== $end_local->format('Y-m-d'))
+                                    ? $end_local->format('D, M j, Y g:i A')
+                                    : $end_local->format('g:i A');
                                 $ev_tags_array = getEventTagNames($ev, $pdo, $tag_names_by_id);
                                 $ev_tag_names = implode(', ', $ev_tags_array);
                                 $ev_tags_data = implode(',', $ev_tags_array);
 
-                                echo '<div class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '"' . $preempt_title_attr . '>';
+                                echo '<div class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '"' . $event_title_attr . '>';
                                 echo '<div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">';
-                                echo '<span class="event-name-stats-clickable" title="Click to view listener statistics" style="cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex-grow:1;" ' .
+                                echo '<span class="event-name-stats-clickable month-stats-trigger" title="Click to view listener statistics" ' .
                                     'data-event-id="' . htmlspecialchars($ev['id']) . '" ' .
-                                    'data-event-name="' . htmlspecialchars($ev['event_name'], ENT_QUOTES) . '" ' .
+                                    'data-event-name="' . htmlspecialchars($raw_event_name, ENT_QUOTES) . '" ' .
                                     'data-start-ts="' . $start_utc->getTimestamp() . '" ' .
                                     'data-end-ts="' . $end_utc->getTimestamp() . '" ' .
                                     'data-start-display="' . htmlspecialchars($start_display_str) . '" ' .
                                     'data-end-display="' . htmlspecialchars($end_display_str) . '" ' .
                                     'data-tags="' . htmlspecialchars($ev_tags_data, ENT_QUOTES) . '" ' .
                                     'data-tag-names="' . htmlspecialchars($ev_tag_names, ENT_QUOTES) . '">';
-                                echo $time . ' <span style="text-decoration:underline;">' . htmlspecialchars($ev['event_name']) . '</span> <i class="bi bi-graph-up" style="font-size:0.75em;"></i>';
+                                echo '<span class="month-event-name">' . $time . ' <span style="text-decoration:underline;">' . htmlspecialchars($raw_event_name) . '</span></span>';
+                                if ($show_carryover_suffix) {
+                                    echo '<span class="carryover-suffix">(cont\'d.)</span>';
+                                }
+                                echo '<i class="bi bi-graph-up" style="font-size:0.75em; flex-shrink:0;"></i>';
                                 echo '</span>';
                                 echo '<a href="' . $link_url . '" title="View event details" style="color:#777; flex-shrink:0; text-decoration:none;"><i class="bi bi-info-circle"></i></a>';
                                 echo '</div>';
@@ -1288,8 +1312,12 @@ foreach ($schedule_conflicts as $sc) {
                                 }
                                 echo '</div>';
                             } else {
-                                echo '<a href="' . $link_url . '" class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '"' . $preempt_title_attr . '>';
-                                echo '<span class="month-event-title">' . $time . ' ' . htmlspecialchars($ev['event_name']) . '</span>';
+                                echo '<a href="' . $link_url . '" class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '"' . $event_title_attr . '>';
+                                if ($show_carryover_suffix) {
+                                    echo '<span class="month-event-title is-carryover"><span class="month-event-name">' . $time . ' ' . htmlspecialchars($raw_event_name) . '</span><span class="carryover-suffix">(cont\'d.)</span></span>';
+                                } else {
+                                    echo '<span class="month-event-title">' . $time . ' ' . htmlspecialchars($raw_event_name) . '</span>';
+                                }
                                 if ($preemption_label !== '') {
                                     echo '<span class="preempted-label month-preempted-label">' . htmlspecialchars($preemption_label) . '</span>';
                                 }
@@ -1316,6 +1344,9 @@ foreach ($schedule_conflicts as $sc) {
             </div>
             <div class="week-grid">
                 <?php
+                $tz_utc = new DateTimeZone('UTC');
+                $tz_ny = new DateTimeZone('America/New_York');
+                $now_utc = new DateTime('now', $tz_utc);
                 $dt = new DateTime($start_week);
                 for ($i = 0; $i < 7; $i++) {
                     $date_str = $dt->format('Y-m-d');
@@ -1324,9 +1355,8 @@ foreach ($schedule_conflicts as $sc) {
 
                     if (isset($events[$date_str])) {
                         foreach ($events[$date_str] as $ev) {
-                            $start_utc = new DateTime($ev['start_time'], new DateTimeZone('UTC'));
-                            $end_utc = new DateTime($ev['end_time'], new DateTimeZone('UTC'));
-                            $now_utc = new DateTime('now', new DateTimeZone('UTC'));
+                            $start_utc = new DateTime($ev['start_time'], $tz_utc);
+                            $end_utc = new DateTime($ev['end_time'], $tz_utc);
 
                             $status_class = 'status-future';
                             if ($end_utc < $now_utc) {
@@ -1335,8 +1365,10 @@ foreach ($schedule_conflicts as $sc) {
                                 $status_class = 'status-live';
                             }
 
-                            $start = $start_utc->setTimezone(new DateTimeZone('America/New_York'))->format('H:i');
-                            $end = $end_utc->setTimezone(new DateTimeZone('America/New_York'))->format('H:i');
+                            $start_local = (clone $start_utc)->setTimezone($tz_ny);
+                            $end_local = (clone $end_utc)->setTimezone($tz_ny);
+                            $start = $start_local->format('H:i');
+                            $end = $end_local->format('H:i');
 
                             $is_gap = isset($ev['type']) && $ev['type'] == 'default_gap';
                             if ($is_gap) {
@@ -1346,19 +1378,36 @@ foreach ($schedule_conflicts as $sc) {
                                 $link_url = "edit_event.php?id=" . $ev['id'];
                             }
 
+                            $raw_event_name = (string) ($ev['event_name'] ?? '');
+                            $is_carryover = !$is_gap && ScheduleLogic::isCarryoverEventForDate($ev, $date_str);
+                            $display_event_name = $is_carryover
+                                ? ScheduleLogic::formatEventNameForDate($ev, $date_str)
+                                : $raw_event_name;
+                            $show_carryover_suffix = $is_carryover && ($display_event_name !== $raw_event_name);
+
                             $preemption_label = !$is_gap ? ScheduleLogic::formatPreemptionSummary($ev) : '';
                             $preempt_title_attr = $preemption_label !== '' ? ' title="' . htmlspecialchars($preemption_label, ENT_QUOTES) . '"' : '';
+                            $title_parts = [];
+                            if ($is_carryover) {
+                                $title_parts[] = $display_event_name . ' (' . $start_local->format('D, M j, g:i A') . ' – ' . $end_local->format('D, M j, g:i A') . ')';
+                            }
+                            if ($preemption_label !== '') {
+                                $title_parts[] = $preemption_label;
+                            }
+                            $event_title_attr = !empty($title_parts)
+                                ? ' title="' . htmlspecialchars(implode(' | ', $title_parts), ENT_QUOTES) . '"'
+                                : '';
 
                             if ($status_class === 'status-past' && !$is_gap) {
-                                $start_local = (clone $start_utc)->setTimezone(new DateTimeZone('America/New_York'));
-                                $end_local = (clone $end_utc)->setTimezone(new DateTimeZone('America/New_York'));
                                 $start_display_str = $start_local->format('D, M j, Y g:i A');
-                                $end_display_str = $end_local->format('g:i A');
+                                $end_display_str = ($start_local->format('Y-m-d') !== $end_local->format('Y-m-d'))
+                                    ? $end_local->format('D, M j, Y g:i A')
+                                    : $end_local->format('g:i A');
                                 $ev_tags_array = getEventTagNames($ev, $pdo, $tag_names_by_id);
                                 $ev_tag_names = implode(', ', $ev_tags_array);
                                 $ev_tags_data = implode(',', $ev_tags_array);
 
-                                echo '<div class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '" style="padding:5px; margin-bottom:5px;">';
+                                echo '<div class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '"' . $event_title_attr . ' style="padding:5px; margin-bottom:5px;">';
                                 echo '<div style="display:flex; justify-content:space-between; align-items:center;">';
                                 echo '<b>' . $start . '-' . $end . '</b>';
                                 echo '<a href="' . $link_url . '" title="View event details" style="color:#777; text-decoration:none;"><i class="bi bi-info-circle"></i></a>';
@@ -1368,25 +1417,32 @@ foreach ($schedule_conflicts as $sc) {
                                 }
                                 echo '<div class="event-name-stats-clickable" title="Click to view listener statistics" style="cursor:pointer; text-decoration:underline; margin-top:3px; word-break:break-word; font-weight:500;" ' .
                                     'data-event-id="' . htmlspecialchars($ev['id']) . '" ' .
-                                    'data-event-name="' . htmlspecialchars($ev['event_name'], ENT_QUOTES) . '" ' .
+                                    'data-event-name="' . htmlspecialchars($raw_event_name, ENT_QUOTES) . '" ' .
                                     'data-start-ts="' . $start_utc->getTimestamp() . '" ' .
                                     'data-end-ts="' . $end_utc->getTimestamp() . '" ' .
                                     'data-start-display="' . htmlspecialchars($start_display_str) . '" ' .
                                     'data-end-display="' . htmlspecialchars($end_display_str) . '" ' .
                                     'data-tags="' . htmlspecialchars($ev_tags_data, ENT_QUOTES) . '" ' .
                                     'data-tag-names="' . htmlspecialchars($ev_tag_names, ENT_QUOTES) . '">';
-                                echo htmlspecialchars($ev['event_name']) . ' <i class="bi bi-graph-up" style="font-size:0.8em;"></i>';
+                                echo htmlspecialchars($raw_event_name);
+                                if ($show_carryover_suffix) {
+                                    echo ' <span class="carryover-suffix">(cont\'d.)</span>';
+                                }
+                                echo ' <i class="bi bi-graph-up" style="font-size:0.8em;"></i>';
                                 echo '</div>';
                                 echo '</div>';
                             } else {
-                                echo '<a href="' . $link_url . '" class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '"' . $preempt_title_attr . ' style="padding:5px; margin-bottom:5px;">';
+                                echo '<a href="' . $link_url . '" class="cal-event priority-' . $ev['priority'] . ' ' . $status_class . '"' . $event_title_attr . ' style="padding:5px; margin-bottom:5px;">';
                                 echo '<b>' . $start . '-' . $end . '</b>';
                                 if ($preemption_label !== '') {
                                     echo '<span class="preempted-label week-preempted-label">' . htmlspecialchars($preemption_label) . '</span>';
                                 } else {
                                     echo '<br>';
                                 }
-                                echo htmlspecialchars($ev['event_name']);
+                                echo htmlspecialchars($raw_event_name);
+                                if ($show_carryover_suffix) {
+                                    echo ' <span class="carryover-suffix">(cont\'d.)</span>';
+                                }
                                 echo '</a>';
                             }
                         }
@@ -1440,6 +1496,12 @@ foreach ($schedule_conflicts as $sc) {
                             $status_class = '';
                             $status_label = '';
                         }
+                        $raw_event_name = (string) ($ev['event_name'] ?? '');
+                        $is_carryover = !$is_gap && ScheduleLogic::isCarryoverEventForDate($ev, $filter_date);
+                        $display_event_name = $is_carryover
+                            ? ScheduleLogic::formatEventNameForDate($ev, $filter_date)
+                            : $raw_event_name;
+                        $show_carryover_suffix = $is_carryover && ($display_event_name !== $raw_event_name);
                         $preemption_label = !$is_gap ? ScheduleLogic::formatPreemptionSummary($ev) : '';
                         ?>
                         <div class="day-event priority-<?php echo $ev['priority']; ?> <?php echo $status_class; ?>">
@@ -1459,23 +1521,25 @@ foreach ($schedule_conflicts as $sc) {
                                 $ev_tag_names = implode(', ', $ev_tags_array);
                                 $ev_tags_data = implode(',', $ev_tags_array);
                                 $start_display_str = $start_local->format('D, M j, Y g:i A');
-                                $end_display_str = $end_local->format('g:i A');
+                                $end_display_str = ($start_local->format('Y-m-d') !== $end_local->format('Y-m-d'))
+                                    ? $end_local->format('D, M j, Y g:i A')
+                                    : $end_local->format('g:i A');
                                 ?>
                                 <div style="color:var(--accent-color); margin: 3px 0;">
-                                    <?php if ($status_class == 'status-past' && (!isset($ev['type']) || $ev['type'] != 'default_gap')): ?>
+                                    <?php if ($status_class == 'status-past' && !$is_gap): ?>
                                         <span class="event-name-stats-clickable" title="Click to view listener statistics" style="cursor:pointer; text-decoration:underline; font-weight:600; font-size:1.05em;"
                                             data-event-id="<?php echo htmlspecialchars($ev['id']); ?>"
-                                            data-event-name="<?php echo htmlspecialchars($ev['event_name'], ENT_QUOTES); ?>"
+                                            data-event-name="<?php echo htmlspecialchars($raw_event_name, ENT_QUOTES); ?>"
                                             data-start-ts="<?php echo $start_utc->getTimestamp(); ?>"
                                             data-end-ts="<?php echo $end_utc->getTimestamp(); ?>"
                                             data-start-display="<?php echo htmlspecialchars($start_display_str); ?>"
                                             data-end-display="<?php echo htmlspecialchars($end_display_str); ?>"
                                             data-tags="<?php echo htmlspecialchars($ev_tags_data, ENT_QUOTES); ?>"
                                             data-tag-names="<?php echo htmlspecialchars($ev_tag_names, ENT_QUOTES); ?>">
-                                            <?php echo htmlspecialchars($ev['event_name']); ?> <i class="bi bi-graph-up" style="font-size:0.85em;"></i>
+                                            <?php echo htmlspecialchars($raw_event_name); ?><?php if ($show_carryover_suffix): ?> <span class="carryover-suffix">(cont'd.)</span><?php endif; ?> <i class="bi bi-graph-up" style="font-size:0.85em;"></i>
                                         </span>
                                     <?php else: ?>
-                                        <?php echo htmlspecialchars($ev['event_name']); ?>
+                                        <?php echo htmlspecialchars($raw_event_name); ?><?php if ($show_carryover_suffix): ?> <span class="carryover-suffix">(cont'd.)</span><?php endif; ?>
                                     <?php endif; ?>
                                 </div>
                                 <div style="font-size:0.9em; color:#888;">
