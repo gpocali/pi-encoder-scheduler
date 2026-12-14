@@ -3,6 +3,7 @@ require_once 'auth.php';
 require_once '../db_connect.php';
 require_once 'ScheduleLogic.php';
 require_once 'includes/EventRepository.php';
+require_once 'includes/ShowHelper.php';
 require_once 'includes/FuzzyMatcher.php';
 date_default_timezone_set('America/New_York');
 
@@ -90,7 +91,9 @@ function buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter
 
         $items[] = [
             'id' => (string) $s['id'],
+            'entry_key' => 'recur_' . $s['id'],
             'edit_id' => 'recur_' . $s['id'] . '_0',
+            'show_key' => ShowHelper::normalizeShowName((string) ($s['event_name'] ?? '')),
             'type' => 'series',
             'is_series' => true,
             'is_exception' => false,
@@ -110,11 +113,13 @@ function buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter
             'start_sub_lines' => $start_sub_lines,
             'end_main' => $end_main,
             'end_sub_lines' => [$recur_info],
+            'recurrence_summary' => $recur_info,
             'start_display_plain' => $start_main,
             'end_display_plain' => $end_main,
             'start_ts' => null,
             'end_ts' => null,
             'sort_time' => $s['start_date'] . ' ' . $s['start_time'],
+            'asset_id' => (int) ($s['asset_id'] ?? 0),
             'filename_original' => (string) ($s['filename_original'] ?? 'N/A'),
         ];
     }
@@ -160,9 +165,24 @@ function buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter
 
         $preemption_label = ScheduleLogic::formatPreemptionSummary($e);
 
+        $live_tags = [];
+        if ($status === 'Live') {
+            foreach ($live_status as $l_status) {
+                if (
+                    $l_status['type'] == 'event' &&
+                    empty($l_status['data']['is_generated']) &&
+                    (int) ($l_status['data']['id'] ?? 0) === (int) $e['id']
+                ) {
+                    $live_tags[] = $l_status['tag_name'];
+                }
+            }
+        }
+
         $items[] = [
             'id' => (string) $e['id'],
+            'entry_key' => 'event_' . $e['id'],
             'edit_id' => (string) $e['id'],
+            'show_key' => ShowHelper::normalizeShowName((string) ($e['event_name'] ?? '')),
             'type' => 'event',
             'is_series' => false,
             'is_exception' => $is_exception,
@@ -171,7 +191,7 @@ function buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter
             'is_modified' => !empty($e['is_modified']) || $preemption_label !== '',
             'preemption_label' => $preemption_label,
             'status' => $status,
-            'live_tags' => [],
+            'live_tags' => $live_tags,
             'priority' => $prio,
             'prio_label' => $prio_label,
             'prio_class' => $prio_class,
@@ -182,11 +202,13 @@ function buildListViewItems($repo, $pdo, $live_status, $tag_names_by_id, $filter
             'start_sub_lines' => [],
             'end_main' => $end_display,
             'end_sub_lines' => [],
+            'recurrence_summary' => $is_exception ? 'Exception' : 'One-off',
             'start_display_plain' => $start_display,
             'end_display_plain' => $end_display,
             'start_ts' => $start->getTimestamp(),
             'end_ts' => $end->getTimestamp(),
             'sort_time' => $start_local->format('Y-m-d H:i:s'),
+            'asset_id' => (int) ($e['asset_id'] ?? 0),
             'filename_original' => (string) ($e['filename_original'] ?? 'N/A'),
         ];
     }
@@ -399,6 +421,7 @@ $events = [];
 $all_list_items = [];
 $total_pages = 1;
 $total_items = 0;
+$total_entries = 0;
 $showing_start = 0;
 $showing_end = 0;
 
@@ -417,87 +440,24 @@ if ($view == 'list') {
         exit;
     }
 
-    // Filter by type
-    $combined = [];
-    foreach ($all_list_items as $item) {
-        if ($filter_type == 'recurring' && !$item['is_series']) {
-            continue;
-        }
-        if ($filter_type == 'one_off' && $item['is_series']) {
-            continue;
-        }
-        $combined[] = $item;
+    $grouped_shows = ShowHelper::groupListItemsIntoShows(
+        $all_list_items,
+        $filter_type,
+        $search_query,
+        $sort_col,
+        $sort_order,
+        $has_explicit_sort
+    );
+    foreach ($grouped_shows as $gs) {
+        $total_entries += (int) ($gs['entry_count'] ?? 0);
     }
 
-    // Fuzzy search filtering
-    if ($search_query !== '') {
-        $filtered = [];
-        foreach ($combined as $item) {
-            $score = FuzzyMatcher::scoreEvent($search_query, $item);
-            if ($score > 0.0) {
-                $item['search_score'] = $score;
-                $filtered[] = $item;
-            }
-        }
-        $combined = $filtered;
-    }
-
-    // Sort
-    $use_relevance_sort = ($search_query !== '' && !$has_explicit_sort);
-    usort($combined, function ($a, $b) use ($sort_col, $sort_order, $use_relevance_sort, $search_query) {
-        if ($use_relevance_sort) {
-            $scoreDiff = ($b['search_score'] ?? 0.0) <=> ($a['search_score'] ?? 0.0);
-            if ($scoreDiff !== 0) {
-                return $scoreDiff;
-            }
-            return strcmp($a['sort_time'], $b['sort_time']);
-        }
-
-        $valA = '';
-        $valB = '';
-
-        switch ($sort_col) {
-            case 'status':
-                $valA = $a['status'] ?? 'Future';
-                $valB = $b['status'] ?? 'Future';
-                break;
-            case 'priority':
-                $valA = (int) ($a['priority'] ?? 0);
-                $valB = (int) ($b['priority'] ?? 0);
-                break;
-            case 'name':
-                $valA = strtolower($a['event_name']);
-                $valB = strtolower($b['event_name']);
-                break;
-            case 'start_time':
-            default:
-                $valA = $a['sort_time'];
-                $valB = $b['sort_time'];
-                break;
-        }
-
-        if ($valA == $valB) {
-            if ($search_query !== '') {
-                return ($b['search_score'] ?? 0.0) <=> ($a['search_score'] ?? 0.0);
-            }
-            return 0;
-        }
-
-        // Numeric comparison for priority
-        if ($sort_col == 'priority') {
-            return ($sort_order == 'asc') ? ($valA - $valB) : ($valB - $valA);
-        }
-
-        // String comparison for others
-        return ($sort_order == 'asc') ? strcmp($valA, $valB) : strcmp($valB, $valA);
-    });
-
-    // Pagination (PHP side)
-    $total_items = count($combined);
+    // Pagination (PHP side, paginated by Show)
+    $total_items = count($grouped_shows);
     $total_pages = max(1, (int) ceil($total_items / $per_page));
     $page = max(1, min($page, $total_pages));
     $offset = ($page - 1) * $per_page;
-    $events = array_slice($combined, $offset, $per_page);
+    $events = array_slice($grouped_shows, $offset, $per_page);
     $showing_start = $total_items > 0 ? $offset + 1 : 0;
     $showing_end = min($offset + $per_page, $total_items);
 
@@ -826,9 +786,10 @@ if ($view == 'list') {
                 <span id="list-meta-text">
                     <?php if ($total_items > 0): ?>
                         Showing <?php echo $showing_start; ?>–<?php echo $showing_end; ?> of <?php echo $total_items; ?>
-                        <?php echo $hide_past ? 'active ' : ''; ?><?php echo $total_items === 1 ? 'event' : 'events'; ?>
+                        <?php echo $hide_past ? 'active ' : ''; ?><?php echo $total_items === 1 ? 'show' : 'shows'; ?>
+                        (<?php echo $total_entries; ?> <?php echo $total_entries === 1 ? 'entry' : 'entries'; ?>)
                     <?php else: ?>
-                        0 <?php echo $hide_past ? 'active ' : ''; ?>events
+                        0 <?php echo $hide_past ? 'active ' : ''; ?>shows
                     <?php endif; ?>
                     <?php if ($search_query !== ''): ?>
                         matching &ldquo;<?php echo htmlspecialchars($search_query); ?>&rdquo;
@@ -852,7 +813,7 @@ if ($view == 'list') {
                                 <?php if ($sort_col == 'priority')
                                     echo $sort_order == 'asc' ? '▲' : '▼'; ?></a></th>
                         <th scope="col"><a data-sort-col="name" href="<?php echo htmlspecialchars(urlWithParams(['sort' => 'name', 'order' => ($sort_col == 'name' && $sort_order == 'asc' ? 'desc' : 'asc')], ['page'])); ?>"
-                                style="color:inherit; text-decoration:none;">Event Name
+                                style="color:inherit; text-decoration:none;">Show / Schedule
                                 <?php if ($sort_col == 'name')
                                     echo $sort_order == 'asc' ? '▲' : '▼'; ?></a></th>
                         <th scope="col">Tag</th>
@@ -869,7 +830,7 @@ if ($view == 'list') {
                     <?php if (empty($events)): ?>
                         <tr class="empty-state-row">
                             <td colspan="8">
-                                No <?php echo $hide_past ? 'active ' : ''; ?>events found<?php echo $search_query !== '' ? ' matching &ldquo;' . htmlspecialchars($search_query) . '&rdquo;' : ''; ?>.
+                                No <?php echo $hide_past ? 'active ' : ''; ?>shows found<?php echo $search_query !== '' ? ' matching &ldquo;' . htmlspecialchars($search_query) . '&rdquo;' : ''; ?>.
                                 <?php if ($hide_past): ?>
                                     <a href="<?php echo htmlspecialchars(urlWithParams(['hide_past' => '0'], ['page'])); ?>"
                                         data-action="show-past"
@@ -888,74 +849,225 @@ if ($view == 'list') {
                         'Future' => '#aaa',
                     ];
                     $current_query_str = http_build_query($_GET);
-                    foreach ($events as $ev):
-                        $status = $ev['status'];
-                        $status_color = $status_colors[$status] ?? '#aaa';
-                        $edit_link = "edit_event.php?id=" . rawurlencode($ev['edit_id']) . "&" . $current_query_str;
-                        $is_read_only_view = ($status == 'Past' || $status == 'Ended');
-                        $btn_text = $is_read_only_view ? 'View' : 'Edit';
-                        $btn_class = $is_read_only_view ? '' : 'btn-secondary';
-                        ?>
-                        <tr>
-                            <td>
-                                <?php if (!empty($ev['live_tags'])): ?>
-                                    <?php foreach ($ev['live_tags'] as $ltag): ?>
-                                        <div class="badge badge-live" style="margin-bottom:2px;">Live:
-                                            <?php echo htmlspecialchars($ltag); ?>
-                                        </div>
+                    foreach ($events as $show_idx => $show):
+                        $show_edit_link = "edit_event.php?show=" . rawurlencode($show['show_name']) . ($current_query_str !== '' ? "&" . $current_query_str : "");
+                        if ((int) $show['entry_count'] === 1):
+                            $ev = $show['entries'][0];
+                            $status = $ev['status'];
+                            $status_color = $status_colors[$status] ?? '#aaa';
+                            $is_read_only_view = ($status == 'Past' || $status == 'Ended');
+                            $btn_text = $is_read_only_view ? 'View' : 'Edit';
+                            $btn_class = $is_read_only_view ? '' : 'btn-secondary';
+                            ?>
+                            <tr class="show-single-row">
+                                <td>
+                                    <?php if (!empty($ev['live_tags'])): ?>
+                                        <?php foreach ($ev['live_tags'] as $ltag): ?>
+                                            <div class="badge badge-live" style="margin-bottom:2px;">Live:
+                                                <?php echo htmlspecialchars($ltag); ?>
+                                            </div>
+                                        <?php endforeach; ?>
+                                    <?php endif; ?>
+                                    <span
+                                        style="color:<?php echo $status_color; ?>; font-weight:bold;"><?php echo htmlspecialchars($status); ?></span>
+                                    <?php if (!$ev['is_series'] && $ev['is_exception'] && $ev['is_past']): ?>
+                                        <br><small style="color:orange;">(Exception)</small>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <span class="priority-badge <?php echo htmlspecialchars($ev['prio_class']); ?>"><?php echo htmlspecialchars($ev['prio_label']); ?></span>
+                                </td>
+                                <td>
+                                    <?php if ($status == 'Past' && $ev['start_ts'] !== null && $ev['end_ts'] !== null): ?>
+                                        <span class="event-name-stats-clickable" title="Click to view listener statistics" style="cursor:pointer; text-decoration:underline; font-weight:600; color:var(--accent-color);"
+                                            data-event-id="<?php echo htmlspecialchars($ev['id']); ?>"
+                                            data-event-name="<?php echo htmlspecialchars($ev['event_name'], ENT_QUOTES); ?>"
+                                            data-start-ts="<?php echo (int) $ev['start_ts']; ?>"
+                                            data-end-ts="<?php echo (int) $ev['end_ts']; ?>"
+                                            data-start-display="<?php echo htmlspecialchars($ev['start_display_plain']); ?>"
+                                            data-end-display="<?php echo htmlspecialchars($ev['end_display_plain']); ?>"
+                                            data-tags="<?php echo htmlspecialchars($ev['tags_csv'], ENT_QUOTES); ?>"
+                                            data-tag-names="<?php echo htmlspecialchars($ev['tag_names'], ENT_QUOTES); ?>">
+                                            <?php echo htmlspecialchars($ev['event_name']); ?> <i class="bi bi-graph-up" style="font-size:0.8em;"></i>
+                                        </span>
+                                    <?php else: ?>
+                                        <?php echo htmlspecialchars($ev['event_name']); ?>
+                                    <?php endif; ?>
+                                    <?php if (!empty($ev['preemption_label'])): ?>
+                                        <br><small class="preempted-label"><?php echo htmlspecialchars($ev['preemption_label']); ?></small>
+                                    <?php elseif (!empty($ev['is_modified'])): ?>
+                                        <br><small class="preempted-label">Preempted</small>
+                                    <?php endif; ?>
+                                </td>
+                                <td><?php echo htmlspecialchars($ev['tag_names']); ?></td>
+                                <td>
+                                    <?php echo htmlspecialchars($ev['start_main']); ?>
+                                    <?php foreach ($ev['start_sub_lines'] as $sub): ?>
+                                        <br><small><?php echo htmlspecialchars($sub); ?></small>
                                     <?php endforeach; ?>
-                                <?php endif; ?>
-                                <span
-                                    style="color:<?php echo $status_color; ?>; font-weight:bold;"><?php echo htmlspecialchars($status); ?></span>
-                                <?php if (!$ev['is_series'] && $ev['is_exception'] && $ev['is_past']): ?>
-                                    <br><small style="color:orange;">(Exception)</small>
-                                <?php endif; ?>
-                            </td>
-                            <td>
-                                <span class="priority-badge <?php echo htmlspecialchars($ev['prio_class']); ?>"><?php echo htmlspecialchars($ev['prio_label']); ?></span>
-                            </td>
-                            <td>
-                                <?php if ($status == 'Past' && $ev['start_ts'] !== null && $ev['end_ts'] !== null): ?>
-                                    <span class="event-name-stats-clickable" title="Click to view listener statistics" style="cursor:pointer; text-decoration:underline; font-weight:600; color:var(--accent-color);"
-                                        data-event-id="<?php echo htmlspecialchars($ev['id']); ?>"
-                                        data-event-name="<?php echo htmlspecialchars($ev['event_name'], ENT_QUOTES); ?>"
-                                        data-start-ts="<?php echo (int) $ev['start_ts']; ?>"
-                                        data-end-ts="<?php echo (int) $ev['end_ts']; ?>"
-                                        data-start-display="<?php echo htmlspecialchars($ev['start_display_plain']); ?>"
-                                        data-end-display="<?php echo htmlspecialchars($ev['end_display_plain']); ?>"
-                                        data-tags="<?php echo htmlspecialchars($ev['tags_csv'], ENT_QUOTES); ?>"
-                                        data-tag-names="<?php echo htmlspecialchars($ev['tag_names'], ENT_QUOTES); ?>">
-                                        <?php echo htmlspecialchars($ev['event_name']); ?> <i class="bi bi-graph-up" style="font-size:0.8em;"></i>
-                                    </span>
-                                <?php else: ?>
-                                    <?php echo htmlspecialchars($ev['event_name']); ?>
-                                <?php endif; ?>
-                                <?php if (!empty($ev['preemption_label'])): ?>
-                                    <br><small class="preempted-label"><?php echo htmlspecialchars($ev['preemption_label']); ?></small>
-                                <?php elseif (!empty($ev['is_modified'])): ?>
-                                    <br><small class="preempted-label">Preempted</small>
-                                <?php endif; ?>
-                            </td>
-                            <td><?php echo htmlspecialchars($ev['tag_names']); ?></td>
-                            <td>
-                                <?php echo htmlspecialchars($ev['start_main']); ?>
-                                <?php foreach ($ev['start_sub_lines'] as $sub): ?>
-                                    <br><small><?php echo htmlspecialchars($sub); ?></small>
-                                <?php endforeach; ?>
-                            </td>
-                            <td>
-                                <?php echo htmlspecialchars($ev['end_main']); ?>
-                                <?php foreach ($ev['end_sub_lines'] as $sub): ?>
-                                    <br><small><?php echo htmlspecialchars($sub); ?></small>
-                                <?php endforeach; ?>
-                            </td>
-                            <td><?php echo htmlspecialchars($ev['filename_original']); ?></td>
-                            <td>
-                                <a href="<?php echo htmlspecialchars($edit_link); ?>" class="btn btn-sm <?php echo $btn_class; ?>"
-                                    aria-label="<?php echo htmlspecialchars($btn_text . ' ' . $ev['event_name'], ENT_QUOTES); ?>"
-                                    style="<?php echo $is_read_only_view ? 'background:#555; color:#aaa;' : ''; ?>"><?php echo $btn_text; ?></a>
-                            </td>
-                        </tr>
+                                </td>
+                                <td>
+                                    <?php echo htmlspecialchars($ev['end_main']); ?>
+                                    <?php foreach ($ev['end_sub_lines'] as $sub): ?>
+                                        <br><small><?php echo htmlspecialchars($sub); ?></small>
+                                    <?php endforeach; ?>
+                                </td>
+                                <td><?php echo htmlspecialchars($ev['filename_original']); ?></td>
+                                <td>
+                                    <a href="<?php echo htmlspecialchars($show_edit_link); ?>" class="btn btn-sm <?php echo $btn_class; ?>"
+                                        aria-label="<?php echo htmlspecialchars($btn_text . ' ' . $ev['event_name'], ENT_QUOTES); ?>"
+                                        style="<?php echo $is_read_only_view ? 'background:#555; color:#aaa;' : ''; ?>"><?php echo $btn_text; ?></a>
+                                </td>
+                            </tr>
+                        <?php else:
+                            $show_status = $show['status'];
+                            $show_status_color = $status_colors[$show_status] ?? '#aaa';
+                            $show_ro = !empty($show['is_read_only']);
+                            $show_btn_text = $show_ro ? 'View' : 'Edit';
+                            $show_btn_class = $show_ro ? '' : 'btn-secondary';
+
+                            $child_ids = [];
+                            for ($ci = 0; $ci < count($show['entries']); $ci++) {
+                                $child_ids[] = 'show-entries-' . $show_idx . '-' . $ci;
+                            }
+                            $controls_attr = implode(' ', $child_ids);
+
+                            $count_parts = [];
+                            if ($show['active_count'] > 0) {
+                                $count_parts[] = $show['active_count'] . ' active';
+                            }
+                            if ($show['past_count'] > 0) {
+                                $count_parts[] = $show['past_count'] . ' past';
+                            }
+                            $type_parts = [];
+                            if ($show['recurring_count'] > 0) {
+                                $type_parts[] = $show['recurring_count'] . ' recurring';
+                            }
+                            if ($show['one_off_count'] > 0) {
+                                $type_parts[] = $show['one_off_count'] . ' one-off';
+                            }
+                            ?>
+                            <tr class="show-group-row" data-show-key="<?php echo htmlspecialchars($show['show_key'], ENT_QUOTES); ?>">
+                                <td>
+                                    <?php if (!empty($show['live_tags'])): ?>
+                                        <?php foreach ($show['live_tags'] as $ltag): ?>
+                                            <div class="badge badge-live" style="margin-bottom:2px;">Live:
+                                                <?php echo htmlspecialchars($ltag); ?>
+                                            </div>
+                                        <?php endforeach; ?>
+                                    <?php endif; ?>
+                                    <span style="color:<?php echo $show_status_color; ?>; font-weight:bold;"><?php echo htmlspecialchars($show_status); ?></span>
+                                    <div class="show-count-pill"><?php echo (int) $show['entry_count']; ?> schedules</div>
+                                </td>
+                                <td>
+                                    <span class="priority-badge <?php echo htmlspecialchars($show['prio_class']); ?>"><?php echo htmlspecialchars($show['prio_label']); ?></span>
+                                    <?php if (!empty($show['has_mixed_priorities'])): ?>
+                                        <div class="show-varies-note">Varies</div>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <button type="button" class="show-expand-btn"
+                                        aria-expanded="true"
+                                        aria-controls="<?php echo htmlspecialchars($controls_attr); ?>"
+                                        aria-label="<?php echo htmlspecialchars('Toggle schedules for ' . $show['show_name'], ENT_QUOTES); ?>"
+                                        data-show-key="<?php echo htmlspecialchars($show['show_key'], ENT_QUOTES); ?>">
+                                        <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                                        <strong><?php echo htmlspecialchars($show['show_name']); ?></strong>
+                                    </button>
+                                </td>
+                                <td><?php echo htmlspecialchars($show['tag_names']); ?></td>
+                                <td><small><?php echo htmlspecialchars(implode(', ', $count_parts)); ?></small></td>
+                                <td><small><?php echo htmlspecialchars(implode(', ', $type_parts)); ?></small></td>
+                                <td>
+                                    <?php echo htmlspecialchars($show['filename_original']); ?>
+                                    <?php if (!empty($show['has_mixed_assets'])): ?>
+                                        <div class="show-mixed-badge">Mixed graphics</div>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <a href="<?php echo htmlspecialchars($show_edit_link); ?>" class="btn btn-sm <?php echo $show_btn_class; ?>"
+                                        aria-label="<?php echo htmlspecialchars($show_btn_text . ' ' . $show['show_name'], ENT_QUOTES); ?>"
+                                        style="<?php echo $show_ro ? 'background:#555; color:#aaa;' : ''; ?>"><?php echo $show_btn_text; ?></a>
+                                </td>
+                            </tr>
+                            <?php foreach ($show['entries'] as $ci => $entry):
+                                $entry_status = $entry['status'];
+                                $entry_status_color = $status_colors[$entry_status] ?? '#aaa';
+                                $entry_ro = ($entry_status == 'Past' || $entry_status == 'Ended');
+                                $entry_btn_text = $entry_ro ? 'View' : 'Edit Time';
+                                $entry_btn_class = $entry_ro ? '' : 'btn-secondary';
+                                $entry_edit_link = "edit_event.php?show=" . rawurlencode($show['show_name']) . "&edit_entry=" . rawurlencode($entry['entry_key']) . ($current_query_str !== '' ? "&" . $current_query_str : "");
+                                ?>
+                                <tr class="show-child-row"
+                                    data-parent-show="<?php echo htmlspecialchars($show['show_key'], ENT_QUOTES); ?>"
+                                    id="show-entries-<?php echo $show_idx . '-' . $ci; ?>">
+                                    <td>
+                                        <span class="show-child-connector" aria-hidden="true">&#8627;</span>
+                                        <?php if (!empty($entry['live_tags'])): ?>
+                                            <?php foreach ($entry['live_tags'] as $ltag): ?>
+                                                <div class="badge badge-live" style="margin-bottom:2px;">Live:
+                                                    <?php echo htmlspecialchars($ltag); ?>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        <?php endif; ?>
+                                        <span style="color:<?php echo $entry_status_color; ?>; font-weight:bold;"><?php echo htmlspecialchars($entry_status); ?></span>
+                                        <?php if (!$entry['is_series'] && $entry['is_exception'] && $entry['is_past']): ?>
+                                            <br><small style="color:orange;">(Exception)</small>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
+                                        <span class="priority-badge <?php echo htmlspecialchars($entry['prio_class']); ?>"><?php echo htmlspecialchars($entry['prio_label']); ?></span>
+                                    </td>
+                                    <td>
+                                        <?php if ($entry_status == 'Past' && $entry['start_ts'] !== null && $entry['end_ts'] !== null): ?>
+                                            <span class="event-name-stats-clickable" title="Click to view listener statistics" style="cursor:pointer; text-decoration:underline; font-weight:600; color:var(--accent-color);"
+                                                data-event-id="<?php echo htmlspecialchars($entry['id']); ?>"
+                                                data-event-name="<?php echo htmlspecialchars($entry['event_name'], ENT_QUOTES); ?>"
+                                                data-start-ts="<?php echo (int) $entry['start_ts']; ?>"
+                                                data-end-ts="<?php echo (int) $entry['end_ts']; ?>"
+                                                data-start-display="<?php echo htmlspecialchars($entry['start_display_plain']); ?>"
+                                                data-end-display="<?php echo htmlspecialchars($entry['end_display_plain']); ?>"
+                                                data-tags="<?php echo htmlspecialchars($entry['tags_csv'], ENT_QUOTES); ?>"
+                                                data-tag-names="<?php echo htmlspecialchars($entry['tag_names'], ENT_QUOTES); ?>">
+                                                <?php echo htmlspecialchars($entry['recurrence_summary']); ?> <i class="bi bi-graph-up" style="font-size:0.8em;"></i>
+                                            </span>
+                                        <?php else: ?>
+                                            <?php echo htmlspecialchars($entry['recurrence_summary']); ?>
+                                        <?php endif; ?>
+                                        <?php if (!empty($entry['preemption_label'])): ?>
+                                            <br><small class="preempted-label"><?php echo htmlspecialchars($entry['preemption_label']); ?></small>
+                                        <?php elseif (!empty($entry['is_modified'])): ?>
+                                            <br><small class="preempted-label">Preempted</small>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td><?php echo htmlspecialchars($entry['tag_names']); ?></td>
+                                    <td>
+                                        <?php echo htmlspecialchars($entry['start_main']); ?>
+                                        <?php foreach ($entry['start_sub_lines'] as $sub): ?>
+                                            <br><small><?php echo htmlspecialchars($sub); ?></small>
+                                        <?php endforeach; ?>
+                                    </td>
+                                    <td>
+                                        <?php echo htmlspecialchars($entry['end_main']); ?>
+                                        <?php foreach ($entry['end_sub_lines'] as $sub): ?>
+                                            <br><small><?php echo htmlspecialchars($sub); ?></small>
+                                        <?php endforeach; ?>
+                                    </td>
+                                    <td>
+                                        <?php if ((int) ($entry['asset_id'] ?? 0) === (int) ($show['asset_id'] ?? 0)): ?>
+                                            <span class="show-same-asset">Same as show</span>
+                                        <?php else: ?>
+                                            <span class="show-mixed-badge"><?php echo htmlspecialchars($entry['filename_original']); ?></span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
+                                        <a href="<?php echo htmlspecialchars($entry_edit_link); ?>" class="btn btn-sm <?php echo $entry_btn_class; ?>"
+                                            aria-label="<?php echo htmlspecialchars($entry_btn_text . ' for ' . $show['show_name'], ENT_QUOTES); ?>"
+                                            style="<?php echo $entry_ro ? 'background:#555; color:#aaa;' : ''; ?>"><?php echo $entry_btn_text; ?></a>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
                     <?php endforeach; ?>
                 </tbody>
             </table>

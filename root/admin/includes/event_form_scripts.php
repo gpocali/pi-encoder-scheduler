@@ -1,25 +1,218 @@
 <script>
-    function toggleRecurrence() {
-        const val = document.getElementById('recurrence').value;
-        document.getElementById('recur-options').style.display = val === 'none' ? 'none' : 'block';
-        document.getElementById('recur-days-group').style.display = val === 'weekly' ? 'block' : 'none';
+    let assets = <?php echo str_replace('</', '<\/', json_encode($all_assets)); ?>;
+    const existingShowsMap = <?php
+        $showsJsMap = [];
+        if (isset($existing_shows) && is_array($existing_shows)) {
+            foreach ($existing_shows as $es) {
+                $showsJsMap[$es['show_key']] = $es;
+            }
+        }
+        echo str_replace('</', '<\/', json_encode($showsJsMap, JSON_UNESCAPED_UNICODE));
+    ?>;
+    let userManuallyPickedAsset = <?php echo ($asset_id > 0) ? 'true' : 'false'; ?>;
+    let lastAutoFilledShowKey = '';
+
+    function normalizeShowNameJs(name) {
+        return String(name || '').trim().toLowerCase();
     }
 
-    function toggleRecurForever() {
-        const foreverCheckbox = document.getElementById('recur_forever');
-        const recurUntil = document.getElementById('recur_until');
-        if (foreverCheckbox.disabled) {
+    function escapeHtmlForm(str) {
+        if (str === null || str === undefined) return '';
+        return String(str).replace(/[&<>"']/g, function (m) {
+            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m];
+        });
+    }
+
+    function setAssetPreview(id, name, mimeType) {
+        document.getElementById('selected_asset_id').value = id;
+        document.getElementById('selected_asset_name').value = name;
+        const thumbEl = document.getElementById('showGraphicThumb');
+        if (thumbEl) {
+            const asset = assets.find(a => String(a.id) === String(id));
+            const mime = mimeType || (asset ? (asset.mime_type || '') : '');
+            if (id && Number(id) > 0 && mime.includes('image')) {
+                thumbEl.innerHTML = `<img src="serve_asset.php?id=${encodeURIComponent(id)}" alt="">`;
+            } else if (id && Number(id) > 0 && mime.includes('video')) {
+                thumbEl.innerHTML = '<span>&#9654; Video</span>';
+            } else if (id && Number(id) > 0) {
+                thumbEl.innerHTML = '<span>Selected</span>';
+            } else {
+                thumbEl.innerHTML = '<span>No Graphic</span>';
+            }
+        }
+    }
+
+    function updateSyncOptionVisibility(matchedShow) {
+        const syncWrap = document.getElementById('sync-existing-asset-wrap');
+        const currentAssetId = Number(document.getElementById('selected_asset_id')?.value || 0);
+        if (!syncWrap) return;
+        if (matchedShow && matchedShow.active_count > 0 && currentAssetId > 0 && currentAssetId !== Number(matchedShow.asset_id || 0)) {
+            syncWrap.hidden = false;
+        } else {
+            syncWrap.hidden = true;
+        }
+    }
+
+    function onShowNameInput() {
+        const input = document.getElementById('event_name');
+        const banner = document.getElementById('show-correlation-banner');
+        const titleEl = document.getElementById('show-correlation-title');
+        const metaEl = document.getElementById('show-correlation-meta');
+        const linkEl = document.getElementById('show-correlation-link');
+        if (!input || !banner) return;
+
+        const key = normalizeShowNameJs(input.value);
+        const matched = key !== '' ? existingShowsMap[key] : null;
+
+        if (!matched) {
+            banner.hidden = true;
+            updateSyncOptionVisibility(null);
+            return;
+        }
+
+        titleEl.textContent = 'Matches existing show "' + matched.show_name + '"';
+        metaEl.textContent = matched.active_count + ' active, ' + matched.total_count + ' total schedule(s) — new times will attach to this show.';
+        linkEl.href = 'edit_event.php?show=' + encodeURIComponent(matched.show_name);
+        banner.hidden = false;
+
+        const currentAssetId = Number(document.getElementById('selected_asset_id')?.value || 0);
+        if ((!userManuallyPickedAsset || currentAssetId === 0 || lastAutoFilledShowKey !== key) && Number(matched.asset_id || 0) > 0 && !userManuallyPickedAsset) {
+            setAssetPreview(matched.asset_id, matched.asset_name, matched.mime_type || '');
+            lastAutoFilledShowKey = key;
+            updateAssetTagWarning();
+        }
+
+        updateSyncOptionVisibility(matched);
+    }
+
+    // Per-card Recurrence Controls
+    function toggleEntryRecurrence(selectEl) {
+        const card = selectEl.closest('.show-entry-card');
+        if (!card) return;
+        const val = selectEl.value;
+        const opts = card.querySelector('.entry-recur-options');
+        const days = card.querySelector('.entry-recur-days-group');
+        if (opts) opts.style.display = val === 'none' ? 'none' : 'block';
+        if (days) days.style.display = val === 'weekly' ? 'block' : 'none';
+    }
+
+    function toggleEntryRecurForever(checkboxEl) {
+        const card = checkboxEl.closest('.show-entry-card');
+        if (!card) return;
+        const recurUntil = card.querySelector('.entry-recur-until');
+        if (!recurUntil) return;
+        if (checkboxEl.disabled) {
             recurUntil.disabled = true;
             return;
         }
-        const forever = foreverCheckbox.checked;
+        const forever = checkboxEl.checked;
         recurUntil.disabled = forever;
         if (forever) recurUntil.value = '';
     }
 
-    // Asset Modal Logic
-    let assets = <?php echo json_encode($all_assets); ?>;
+    function syncEntryTagInputs(card) {
+        const container = card.querySelector('.entry-tag-inputs');
+        const idx = card.dataset.entryIndex;
+        if (!container) return;
+        container.innerHTML = '';
+        card.querySelectorAll('.entry-tag-buttons .tag-btn.active').forEach(function (btn) {
+            const input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = 'entries[' + idx + '][tag_ids][]';
+            input.value = btn.dataset.id;
+            container.appendChild(input);
+        });
+    }
 
+    function toggleEntryTag(btn) {
+        const card = btn.closest('.show-entry-card');
+        if (!card) return;
+        btn.classList.toggle('active');
+        if (btn.classList.contains('active')) {
+            btn.style.background = 'var(--accent-color)';
+            btn.style.color = '#000';
+            btn.style.borderColor = 'var(--accent-color)';
+            btn.style.fontWeight = 'bold';
+        } else {
+            btn.style.background = '#333';
+            btn.style.color = '#ccc';
+            btn.style.borderColor = '#555';
+            btn.style.fontWeight = 'normal';
+        }
+        syncEntryTagInputs(card);
+        updateAssetTagWarning();
+    }
+
+    function reindexScheduleEntries() {
+        const container = document.getElementById('schedule-entries-container');
+        if (!container) return;
+        const cards = container.querySelectorAll('.show-entry-card');
+        cards.forEach(function (card, idx) {
+            card.dataset.entryIndex = String(idx);
+            const title = card.querySelector('.entry-card-title');
+            if (title) title.textContent = 'Schedule Time #' + (idx + 1);
+
+            const removeBtn = card.querySelector('.entry-remove-btn');
+            if (removeBtn) removeBtn.hidden = cards.length <= 1;
+
+            const map = [
+                ['.entry-start-date', 'start_date'],
+                ['.entry-start-time', 'start_time'],
+                ['.entry-end-time', 'end_time'],
+                ['.entry-recurrence', 'recurrence'],
+                ['.entry-recur-until', 'recur_until'],
+                ['.entry-recur-forever', 'recur_forever'],
+                ['.entry-priority', 'priority']
+            ];
+            map.forEach(function (pair) {
+                const el = card.querySelector(pair[0]);
+                if (el) el.name = 'entries[' + idx + '][' + pair[1] + ']';
+            });
+
+            card.querySelectorAll('.entry-recur-day').forEach(function (cb) {
+                cb.name = 'entries[' + idx + '][recur_days][]';
+            });
+
+            syncEntryTagInputs(card);
+        });
+    }
+
+    function addScheduleEntry() {
+        const container = document.getElementById('schedule-entries-container');
+        if (!container) return;
+        const templateCard = container.querySelector('.show-entry-card');
+        if (!templateCard) return;
+
+        const clone = templateCard.cloneNode(true);
+        // Keep date/times/tags from previous card for fast multi-schedule entry, reset weekly checkboxes cleanly
+        clone.querySelectorAll('.entry-recur-day').forEach(function (cb) {
+            cb.checked = false;
+        });
+
+        container.appendChild(clone);
+        reindexScheduleEntries();
+
+        const recSel = clone.querySelector('.entry-recurrence');
+        const recFor = clone.querySelector('.entry-recur-forever');
+        if (recSel) toggleEntryRecurrence(recSel);
+        if (recFor) toggleEntryRecurForever(recFor);
+        updateAssetTagWarning();
+    }
+
+    function removeScheduleEntry(btn) {
+        const container = document.getElementById('schedule-entries-container');
+        if (!container) return;
+        const cards = container.querySelectorAll('.show-entry-card');
+        if (cards.length <= 1) return;
+        const card = btn.closest('.show-entry-card');
+        if (card) {
+            card.remove();
+            reindexScheduleEntries();
+            updateAssetTagWarning();
+        }
+    }
+
+    // Asset Modal Logic
     function openAssetModal() {
         document.getElementById('assetSelectionModal').style.display = 'block';
         filterAssetModal();
@@ -30,9 +223,11 @@
     }
 
     function getSelectedEventTagIds() {
-        return Array.from(document.querySelectorAll('#eventTagInputs input[name="tag_ids[]"]'))
-            .map(input => String(input.value))
-            .filter(Boolean);
+        const set = new Set();
+        document.querySelectorAll('.entry-tag-inputs input[type="hidden"]').forEach(function (input) {
+            if (input.value) set.add(String(input.value));
+        });
+        return Array.from(set);
     }
 
     function filterAssetModal() {
@@ -41,18 +236,15 @@
         const list = document.getElementById('assetModalList');
         list.innerHTML = '';
 
-        // Get selected tags from main form
         const selectedTags = getSelectedEventTagIds();
 
-        assets.forEach(asset => {
-            const name = (asset.display_name || asset.filename_original).toLowerCase();
+        assets.forEach(function (asset) {
+            const label = asset.display_name || asset.filename_original;
+            const name = label.toLowerCase();
             const assetTags = asset.tag_ids ? String(asset.tag_ids).split(',').map(s => s.trim()).filter(Boolean) : [];
 
-            let matchesSearch = name.includes(search);
-            let matchesTag = true;
-            if (tagFilter && !assetTags.includes(tagFilter)) {
-                matchesTag = false;
-            }
+            const matchesSearch = name.includes(search);
+            const matchesTag = !tagFilter || assetTags.includes(tagFilter);
 
             if (matchesSearch && matchesTag) {
                 const div = document.createElement('div');
@@ -63,12 +255,9 @@
                 div.style.borderRadius = '4px';
                 div.style.background = '#2a2a2a';
 
-                // Check tag match
-                let tagMatch = false;
-                if (selectedTags.length === 0) tagMatch = true;
-                else {
-                    // If asset has ANY of the selected tags
-                    selectedTags.forEach(t => {
+                let tagMatch = selectedTags.length === 0;
+                if (!tagMatch) {
+                    selectedTags.forEach(function (t) {
                         if (assetTags.includes(t)) tagMatch = true;
                     });
                 }
@@ -78,22 +267,21 @@
                     div.title = "Tag Mismatch";
                 }
 
-                // Thumbnail
                 let thumb = '';
                 const mimeType = asset.mime_type || '';
                 if (mimeType.includes('image')) {
                     thumb = `<img src="serve_asset.php?id=${asset.id}" style="width:100%; aspect-ratio:16/9; object-fit:cover; margin-bottom:5px;">`;
                 } else if (mimeType.includes('video')) {
-                    thumb = `<div style="width:100%; aspect-ratio:16/9; background:#000; display:flex; align-items:center; justify-content:center; margin-bottom:5px;"><span style="font-size:20px;">▶</span></div>`;
+                    thumb = `<div style="width:100%; aspect-ratio:16/9; background:#000; display:flex; align-items:center; justify-content:center; margin-bottom:5px;"><span style="font-size:20px;">&#9654;</span></div>`;
                 }
 
                 div.innerHTML = `
                     ${thumb}
-                    <div style="font-weight:bold; font-size:0.9em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${asset.display_name || asset.filename_original}</div>
+                    <div style="font-weight:bold; font-size:0.9em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtmlForm(label)}</div>
                 `;
 
                 div.onclick = function () {
-                    selectAsset(asset.id, asset.display_name || asset.filename_original);
+                    selectAsset(asset.id, label, mimeType);
                 };
 
                 list.appendChild(div);
@@ -122,22 +310,25 @@
 
         let match = selectedTags.length === 0;
         if (!match) {
-            selectedTags.forEach(t => { if (assetTags.includes(t)) match = true; });
+            selectedTags.forEach(function (t) { if (assetTags.includes(t)) match = true; });
         }
 
         if (!match) {
             warning.style.display = 'block';
-            warning.innerText = "Warning: Selected asset does not share any tags with this event.";
+            warning.innerText = "Warning: Selected asset does not share any tags with the selected schedule entries.";
         } else {
             warning.style.display = 'none';
         }
     }
 
-    function selectAsset(id, name) {
-        document.getElementById('selected_asset_id').value = id;
-        document.getElementById('selected_asset_name').value = name;
+    function selectAsset(id, name, mimeType) {
+        userManuallyPickedAsset = true;
+        setAssetPreview(id, name, mimeType);
         closeAssetModal();
         updateAssetTagWarning();
+
+        const key = normalizeShowNameJs(document.getElementById('event_name')?.value || '');
+        updateSyncOptionVisibility(key !== '' ? existingShowsMap[key] : null);
     }
 
     function toggleAssetModalUpload() {
@@ -154,7 +345,6 @@
         formData.append('action', 'upload_asset');
         formData.append('asset', file);
 
-        // Add selected tags to upload
         const selectedTags = getSelectedEventTagIds();
         selectedTags.forEach(t => formData.append('tag_ids[]', t));
 
@@ -183,12 +373,11 @@
                         mime_type: file.type || '',
                         tag_ids: selectedTags.join(',')
                     };
-                    // Add to 'assets' array manually.
                     assets.unshift(uploadedAsset);
                     fileInput.value = '';
                     filterAssetModal();
                     toggleAssetModalUpload();
-                    selectAsset(uploadedAsset.id, uploadedAsset.display_name || uploadedAsset.filename_original);
+                    selectAsset(uploadedAsset.id, uploadedAsset.display_name || uploadedAsset.filename_original, uploadedAsset.mime_type || '');
                 } else {
                     alert('Upload failed: ' + (data.error || (data.errors ? data.errors.join(', ') : 'Unknown error')));
                 }
@@ -203,33 +392,14 @@
             });
     }
 
-    function toggleEventTag(btn) {
-        btn.classList.toggle('active');
-        if (btn.classList.contains('active')) {
-            btn.style.background = 'var(--accent-color)';
-            btn.style.color = '#000';
-            btn.style.borderColor = 'var(--accent-color)';
-            btn.style.fontWeight = 'bold';
-        } else {
-            btn.style.background = '#333';
-            btn.style.color = '#ccc';
-            btn.style.borderColor = '#555';
-            btn.style.fontWeight = 'normal';
-        }
-        updateEventHiddenInputs();
-        updateAssetTagWarning();
-    }
-
-    function updateEventHiddenInputs() {
-        const container = document.getElementById('eventTagInputs');
-        container.innerHTML = '';
-        const activeBtns = document.querySelectorAll('#eventTagButtons .tag-btn.active');
-        activeBtns.forEach(btn => {
-            const input = document.createElement('input');
-            input.type = 'hidden';
-            input.name = 'tag_ids[]';
-            input.value = btn.dataset.id;
-            container.appendChild(input);
+    document.addEventListener('DOMContentLoaded', function () {
+        document.querySelectorAll('.show-entry-card').forEach(function (card) {
+            const recSel = card.querySelector('.entry-recurrence');
+            const recFor = card.querySelector('.entry-recur-forever');
+            if (recSel) toggleEntryRecurrence(recSel);
+            if (recFor) toggleEntryRecurForever(recFor);
         });
-    }
+        onShowNameInput();
+        updateAssetTagWarning();
+    });
 </script>

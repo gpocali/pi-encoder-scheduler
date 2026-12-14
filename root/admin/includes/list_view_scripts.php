@@ -356,11 +356,203 @@
             return queryStr;
         }
 
+        var collapsedShows = new Set();
+
+        function normalizeShowName(name) {
+            return String(name || '').trim().toLowerCase();
+        }
+
+        function entrySortRank(e) {
+            var st = e.status || 'Future';
+            if (st === 'Live' || (Array.isArray(e.live_tags) && e.live_tags.length > 0)) {
+                return 0;
+            }
+            if (e.is_series && !e.is_ended) {
+                return 1;
+            }
+            if (!e.is_series && !e.is_past) {
+                return 2;
+            }
+            if (e.is_ended) {
+                return 3;
+            }
+            return 4;
+        }
+
+        function compareShowEntries(a, b) {
+            var rA = entrySortRank(a);
+            var rB = entrySortRank(b);
+            if (rA !== rB) return rA - rB;
+            var stA = a.sort_time || '';
+            var stB = b.sort_time || '';
+            if (rA >= 3) {
+                return stB < stA ? -1 : (stB > stA ? 1 : 0);
+            }
+            return stA < stB ? -1 : (stA > stB ? 1 : 0);
+        }
+
+        function getPriorityMeta(prio) {
+            if (prio >= 3) return { label: 'High', cls: 'p-3' };
+            if (prio === 2) return { label: 'Medium', cls: 'p-2' };
+            if (prio === 1) return { label: 'Low', cls: 'p-1' };
+            if (prio < 0) return { label: 'None', cls: 'p-0' };
+            return { label: 'Normal', cls: 'p-0' };
+        }
+
+        function groupIntoShows(items) {
+            var groups = Object.create(null);
+            var groupKeys = [];
+
+            for (var i = 0; i < items.length; i++) {
+                var item = items[i];
+                if (state.type === 'recurring' && !item.is_series) continue;
+                if (state.type === 'one_off' && item.is_series) continue;
+
+                var showKey = item.show_key || normalizeShowName(item.event_name);
+                if (showKey === '') {
+                    showKey = '__unnamed_' + (item.id || i);
+                }
+                if (!groups[showKey]) {
+                    groups[showKey] = [];
+                    groupKeys.push(showKey);
+                }
+                groups[showKey].push(item);
+            }
+
+            var shows = [];
+            for (var gi = 0; gi < groupKeys.length; gi++) {
+                var key = groupKeys[gi];
+                var entries = groups[key].slice().sort(compareShowEntries);
+
+                var activeEntries = [];
+                var pastCount = 0;
+                var recurringCount = 0;
+                var oneOffCount = 0;
+                var liveTagsMap = Object.create(null);
+                var tagSet = Object.create(null);
+                var assetIdSet = Object.create(null);
+                var assetNameSet = Object.create(null);
+                var prioSet = Object.create(null);
+                var maxPriority = null;
+                var hasLive = false;
+                var hasActiveRecurring = false;
+                var hasFutureOneOff = false;
+                var hasActiveException = false;
+                var hasEndedRecurring = false;
+                var hasPastOneOff = false;
+
+                for (var ei = 0; ei < entries.length; ei++) {
+                    var entry = entries[ei];
+                    var isInactive = Boolean(entry.is_past || entry.is_ended);
+                    if (entry.is_series) recurringCount++;
+                    else oneOffCount++;
+
+                    if (isInactive) pastCount++;
+                    else activeEntries.push(entry);
+
+                    var st = entry.status || 'Future';
+                    if (st === 'Live' || (Array.isArray(entry.live_tags) && entry.live_tags.length > 0)) {
+                        hasLive = true;
+                    } else if (st === 'Recurring') {
+                        hasActiveRecurring = true;
+                    } else if (st === 'Future') {
+                        hasFutureOneOff = true;
+                    } else if (st === 'Exception') {
+                        hasActiveException = true;
+                    } else if (st === 'Ended') {
+                        hasEndedRecurring = true;
+                    } else if (st === 'Past') {
+                        hasPastOneOff = true;
+                    }
+
+                    if (Array.isArray(entry.live_tags)) {
+                        for (var lti = 0; lti < entry.live_tags.length; lti++) {
+                            var lt = String(entry.live_tags[lti] || '').trim();
+                            if (lt !== '') liveTagsMap[lt] = true;
+                        }
+                    }
+
+                    if (entry.tag_names) {
+                        var tParts = String(entry.tag_names).split(',');
+                        for (var ti = 0; ti < tParts.length; ti++) {
+                            var tn = tParts[ti].trim();
+                            if (tn !== '') tagSet[tn] = true;
+                        }
+                    }
+
+                    var aid = Number(entry.asset_id || 0);
+                    if (aid > 0) assetIdSet[aid] = true;
+                    var fname = String(entry.filename_original || '').trim();
+                    if (fname !== '' && fname !== 'N/A') assetNameSet[fname] = true;
+
+                    var prio = Number(entry.priority || 0);
+                    prioSet[prio] = true;
+                    if (maxPriority === null || prio > maxPriority) {
+                        maxPriority = prio;
+                    }
+                }
+
+                var primaryEntry = activeEntries.length > 0 ? activeEntries[0] : entries[0];
+                var showStatus = 'Past';
+                if (hasLive) showStatus = 'Live';
+                else if (hasActiveRecurring) showStatus = 'Recurring';
+                else if (hasFutureOneOff) showStatus = 'Future';
+                else if (hasActiveException) showStatus = 'Exception';
+                else if (hasEndedRecurring) showStatus = 'Ended';
+                else if (hasPastOneOff) showStatus = 'Past';
+
+                var liveTags = Object.keys(liveTagsMap).sort(function (a, b) {
+                    return a.localeCompare(b, undefined, { sensitivity: 'base' });
+                });
+                var tagNamesList = Object.keys(tagSet).sort(function (a, b) {
+                    return a.localeCompare(b, undefined, { sensitivity: 'base' });
+                });
+                var prioVal = maxPriority !== null ? maxPriority : 0;
+                var prioMeta = getPriorityMeta(prioVal);
+
+                var sortPool = activeEntries.length > 0 ? activeEntries : entries;
+                var sortTime = sortPool[0].sort_time || '';
+                for (var spi = 1; spi < sortPool.length; spi++) {
+                    var sv = sortPool[spi].sort_time || '';
+                    if (sv !== '' && (sortTime === '' || sv < sortTime)) {
+                        sortTime = sv;
+                    }
+                }
+
+                shows.push({
+                    show_key: key,
+                    show_name: String(primaryEntry.event_name || ''),
+                    entries: entries,
+                    entry_count: entries.length,
+                    active_count: activeEntries.length,
+                    past_count: pastCount,
+                    recurring_count: recurringCount,
+                    one_off_count: oneOffCount,
+                    live_tags: liveTags,
+                    status: showStatus,
+                    priority: prioVal,
+                    prio_label: prioMeta.label,
+                    prio_class: prioMeta.cls,
+                    has_mixed_priorities: Object.keys(prioSet).length > 1,
+                    tag_names: tagNamesList.join(', '),
+                    tags_csv: tagNamesList.join(','),
+                    asset_id: Number(primaryEntry.asset_id || 0),
+                    filename_original: String(primaryEntry.filename_original || 'N/A'),
+                    all_asset_names: Object.keys(assetNameSet).join(' '),
+                    has_mixed_assets: Object.keys(assetIdSet).length > 1,
+                    is_read_only: activeEntries.length === 0,
+                    sort_time: sortTime,
+                    search_score: 0.0
+                });
+            }
+            return shows;
+        }
+
         function updateSortHeaders() {
             var labels = {
                 status: 'Status',
                 priority: 'Priority',
-                name: 'Event Name',
+                name: 'Show / Schedule',
                 start_time: 'Start Time'
             };
             sortLinks.forEach(function (link) {
@@ -400,97 +592,213 @@
             return 'p-0';
         }
 
-        function renderRows(pageItems, currentQueryStr) {
-            if (pageItems.length === 0) {
+        function renderStatsTrigger(ev, labelText) {
+            return '<span class="event-name-stats-clickable" title="Click to view listener statistics"' +
+                ' style="cursor:pointer; text-decoration:underline; font-weight:600; color:var(--accent-color);"' +
+                ' data-event-id="' + escapeHtml(ev.id) + '"' +
+                ' data-event-name="' + escapeHtml(ev.event_name) + '"' +
+                ' data-start-ts="' + escapeHtml(ev.start_ts) + '"' +
+                ' data-end-ts="' + escapeHtml(ev.end_ts) + '"' +
+                ' data-start-display="' + escapeHtml(ev.start_display_plain) + '"' +
+                ' data-end-display="' + escapeHtml(ev.end_display_plain) + '"' +
+                ' data-tags="' + escapeHtml(ev.tags_csv) + '"' +
+                ' data-tag-names="' + escapeHtml(ev.tag_names) + '">' +
+                escapeHtml(labelText) + ' <i class="bi bi-graph-up" style="font-size:0.8em;"></i>' +
+                '</span>';
+        }
+
+        function renderTimeCell(mainText, subLines) {
+            var out = escapeHtml(mainText);
+            if (Array.isArray(subLines)) {
+                for (var i = 0; i < subLines.length; i++) {
+                    out += '<br><small>' + escapeHtml(subLines[i]) + '</small>';
+                }
+            }
+            return out;
+        }
+
+        function renderRows(pageShows, currentQueryStr) {
+            if (pageShows.length === 0) {
                 var activeText = state.hidePast ? 'active ' : '';
                 var matchText = state.q !== '' ? ' matching &ldquo;' + escapeHtml(state.q) + '&rdquo;' : '';
                 var showPastHtml = state.hidePast
                     ? ' <a href="?' + escapeHtml(buildQueryParams({ hide_past: '0' }, ['page']).toString()) + '" data-action="show-past" style="color:var(--accent-color); margin-left:6px;">Show past events</a>'
                     : '';
-                tableBody.innerHTML = '<tr class="empty-state-row"><td colspan="8">No ' + activeText + 'events found' + matchText + '.' + showPastHtml + '</td></tr>';
+                tableBody.innerHTML = '<tr class="empty-state-row"><td colspan="8">No ' + activeText + 'shows found' + matchText + '.' + showPastHtml + '</td></tr>';
                 return;
             }
 
             var html = '';
-            for (var i = 0; i < pageItems.length; i++) {
-                var ev = pageItems[i];
+            var querySuffix = currentQueryStr ? ('&' + currentQueryStr) : '';
 
-                // Status cell
-                var liveHtml = '';
-                if (Array.isArray(ev.live_tags)) {
-                    for (var li = 0; li < ev.live_tags.length; li++) {
-                        liveHtml += '<div class="badge badge-live" style="margin-bottom:2px;">Live: ' + escapeHtml(ev.live_tags[li]) + '</div>';
+            for (var i = 0; i < pageShows.length; i++) {
+                var show = pageShows[i];
+                var showEditHref = 'edit_event.php?show=' + encodeURIComponent(show.show_name) + querySuffix;
+
+                if (show.entry_count === 1) {
+                    var ev = show.entries[0];
+                    var liveHtml = '';
+                    if (Array.isArray(ev.live_tags)) {
+                        for (var li = 0; li < ev.live_tags.length; li++) {
+                            liveHtml += '<div class="badge badge-live" style="margin-bottom:2px;">Live: ' + escapeHtml(ev.live_tags[li]) + '</div>';
+                        }
+                    }
+                    var statusColor = getStatusColor(ev.status);
+                    var excSuffix = (!ev.is_series && ev.is_exception && ev.is_past)
+                        ? '<br><small style="color:orange;">(Exception)</small>'
+                        : '';
+                    var statusCell = liveHtml +
+                        '<span style="color:' + statusColor + '; font-weight:bold;">' + escapeHtml(ev.status) + '</span>' +
+                        excSuffix;
+
+                    var prioCell = '<span class="priority-badge ' + getPrioClass(ev.prio_class) + '">' + escapeHtml(ev.prio_label) + '</span>';
+
+                    var nameCell = (ev.status === 'Past' && ev.start_ts !== null && ev.end_ts !== null)
+                        ? renderStatsTrigger(ev, ev.event_name)
+                        : escapeHtml(ev.event_name);
+                    if (ev.preemption_label) {
+                        nameCell += '<br><small class="preempted-label">' + escapeHtml(ev.preemption_label) + '</small>';
+                    } else if (ev.is_modified) {
+                        nameCell += '<br><small class="preempted-label">Preempted</small>';
+                    }
+
+                    var isReadOnlyView = (ev.status === 'Past' || ev.status === 'Ended');
+                    var btnText = isReadOnlyView ? 'View' : 'Edit';
+                    var btnClass = isReadOnlyView ? '' : 'btn-secondary';
+                    var btnStyle = isReadOnlyView ? ' style="background:#555; color:#aaa;"' : '';
+                    var actionCell = '<a href="' + escapeHtml(showEditHref) + '" class="btn btn-sm ' + btnClass + '"' +
+                        ' aria-label="' + escapeHtml(btnText + ' ' + ev.event_name) + '"' +
+                        btnStyle + '>' + btnText + '</a>';
+
+                    html += '<tr class="show-single-row">' +
+                        '<td>' + statusCell + '</td>' +
+                        '<td>' + prioCell + '</td>' +
+                        '<td>' + nameCell + '</td>' +
+                        '<td>' + escapeHtml(ev.tag_names) + '</td>' +
+                        '<td>' + renderTimeCell(ev.start_main, ev.start_sub_lines) + '</td>' +
+                        '<td>' + renderTimeCell(ev.end_main, ev.end_sub_lines) + '</td>' +
+                        '<td>' + escapeHtml(ev.filename_original || 'N/A') + '</td>' +
+                        '<td>' + actionCell + '</td>' +
+                        '</tr>';
+                    continue;
+                }
+
+                // Multi-entry Show header row
+                var isExpanded = !collapsedShows.has(show.show_key);
+                var showLiveHtml = '';
+                if (Array.isArray(show.live_tags)) {
+                    for (var sli = 0; sli < show.live_tags.length; sli++) {
+                        showLiveHtml += '<div class="badge badge-live" style="margin-bottom:2px;">Live: ' + escapeHtml(show.live_tags[sli]) + '</div>';
                     }
                 }
-                var statusColor = getStatusColor(ev.status);
-                var excSuffix = (!ev.is_series && ev.is_exception && ev.is_past)
-                    ? '<br><small style="color:orange;">(Exception)</small>'
-                    : '';
-                var statusCell = liveHtml +
-                    '<span style="color:' + statusColor + '; font-weight:bold;">' + escapeHtml(ev.status) + '</span>' +
-                    excSuffix;
+                var showStatusColor = getStatusColor(show.status);
+                var showStatusCell = showLiveHtml +
+                    '<span style="color:' + showStatusColor + '; font-weight:bold;">' + escapeHtml(show.status) + '</span>' +
+                    '<div class="show-count-pill">' + show.entry_count + ' schedules</div>';
 
-                // Priority cell
-                var prioCell = '<span class="priority-badge ' + getPrioClass(ev.prio_class) + '">' + escapeHtml(ev.prio_label) + '</span>';
+                var showPrioCell = '<span class="priority-badge ' + getPrioClass(show.prio_class) + '">' + escapeHtml(show.prio_label) + '</span>' +
+                    (show.has_mixed_priorities ? '<div class="show-varies-note">Varies</div>' : '');
 
-                // Event name cell
-                var nameCell = '';
-                if (ev.status === 'Past' && ev.start_ts !== null && ev.end_ts !== null) {
-                    nameCell = '<span class="event-name-stats-clickable" title="Click to view listener statistics"' +
-                        ' style="cursor:pointer; text-decoration:underline; font-weight:600; color:var(--accent-color);"' +
-                        ' data-event-id="' + escapeHtml(ev.id) + '"' +
-                        ' data-event-name="' + escapeHtml(ev.event_name) + '"' +
-                        ' data-start-ts="' + escapeHtml(ev.start_ts) + '"' +
-                        ' data-end-ts="' + escapeHtml(ev.end_ts) + '"' +
-                        ' data-start-display="' + escapeHtml(ev.start_display_plain) + '"' +
-                        ' data-end-display="' + escapeHtml(ev.end_display_plain) + '"' +
-                        ' data-tags="' + escapeHtml(ev.tags_csv) + '"' +
-                        ' data-tag-names="' + escapeHtml(ev.tag_names) + '">' +
-                        escapeHtml(ev.event_name) + ' <i class="bi bi-graph-up" style="font-size:0.8em;"></i>' +
-                        '</span>';
-                } else {
-                    nameCell = escapeHtml(ev.event_name);
-                }
-                if (ev.preemption_label) {
-                    nameCell += '<br><small class="preempted-label">' + escapeHtml(ev.preemption_label) + '</small>';
-                } else if (ev.is_modified) {
-                    nameCell += '<br><small class="preempted-label">Preempted</small>';
+                var childIds = [];
+                for (var ci0 = 0; ci0 < show.entries.length; ci0++) {
+                    childIds.push('show-entries-' + i + '-' + ci0);
                 }
 
-                // Times
-                var startHtml = escapeHtml(ev.start_main);
-                if (Array.isArray(ev.start_sub_lines)) {
-                    for (var sl = 0; sl < ev.start_sub_lines.length; sl++) {
-                        startHtml += '<br><small>' + escapeHtml(ev.start_sub_lines[sl]) + '</small>';
-                    }
-                }
-                var endHtml = escapeHtml(ev.end_main);
-                if (Array.isArray(ev.end_sub_lines)) {
-                    for (var el = 0; el < ev.end_sub_lines.length; el++) {
-                        endHtml += '<br><small>' + escapeHtml(ev.end_sub_lines[el]) + '</small>';
-                    }
-                }
+                var expandBtnHtml = '<button type="button" class="show-expand-btn"' +
+                    ' aria-expanded="' + (isExpanded ? 'true' : 'false') + '"' +
+                    ' aria-controls="' + escapeHtml(childIds.join(' ')) + '"' +
+                    ' aria-label="' + escapeHtml('Toggle schedules for ' + show.show_name) + '"' +
+                    ' data-show-key="' + escapeHtml(show.show_key) + '">' +
+                    '<i class="bi bi-chevron-down" aria-hidden="true"></i>' +
+                    '<strong>' + escapeHtml(show.show_name) + '</strong>' +
+                    '</button>';
 
-                // Actions
-                var isReadOnlyView = (ev.status === 'Past' || ev.status === 'Ended');
-                var btnText = isReadOnlyView ? 'View' : 'Edit';
-                var btnClass = isReadOnlyView ? '' : 'btn-secondary';
-                var btnStyle = isReadOnlyView ? ' style="background:#555; color:#aaa;"' : '';
-                var editHref = 'edit_event.php?id=' + encodeURIComponent(ev.edit_id) + '&' + currentQueryStr;
-                var actionCell = '<a href="' + escapeHtml(editHref) + '" class="btn btn-sm ' + btnClass + '"' +
-                    ' aria-label="' + escapeHtml(btnText + ' ' + ev.event_name) + '"' +
-                    btnStyle + '>' + btnText + '</a>';
+                var countParts = [];
+                if (show.active_count > 0) countParts.push(show.active_count + ' active');
+                if (show.past_count > 0) countParts.push(show.past_count + ' past');
+                var typeParts = [];
+                if (show.recurring_count > 0) typeParts.push(show.recurring_count + ' recurring');
+                if (show.one_off_count > 0) typeParts.push(show.one_off_count + ' one-off');
 
-                html += '<tr>' +
-                    '<td>' + statusCell + '</td>' +
-                    '<td>' + prioCell + '</td>' +
-                    '<td>' + nameCell + '</td>' +
-                    '<td>' + escapeHtml(ev.tag_names) + '</td>' +
-                    '<td>' + startHtml + '</td>' +
-                    '<td>' + endHtml + '</td>' +
-                    '<td>' + escapeHtml(ev.filename_original || 'N/A') + '</td>' +
-                    '<td>' + actionCell + '</td>' +
+                var showAssetCell = escapeHtml(show.filename_original || 'N/A') +
+                    (show.has_mixed_assets ? '<div class="show-mixed-badge">Mixed graphics</div>' : '');
+
+                var showRo = Boolean(show.is_read_only);
+                var showBtnText = showRo ? 'View' : 'Edit';
+                var showBtnClass = showRo ? '' : 'btn-secondary';
+                var showBtnStyle = showRo ? ' style="background:#555; color:#aaa;"' : '';
+                var showActionCell = '<a href="' + escapeHtml(showEditHref) + '" class="btn btn-sm ' + showBtnClass + '"' +
+                    ' aria-label="' + escapeHtml(showBtnText + ' ' + show.show_name) + '"' +
+                    showBtnStyle + '>' + showBtnText + '</a>';
+
+                html += '<tr class="show-group-row" data-show-key="' + escapeHtml(show.show_key) + '">' +
+                    '<td>' + showStatusCell + '</td>' +
+                    '<td>' + showPrioCell + '</td>' +
+                    '<td>' + expandBtnHtml + '</td>' +
+                    '<td>' + escapeHtml(show.tag_names) + '</td>' +
+                    '<td><small>' + escapeHtml(countParts.join(', ')) + '</small></td>' +
+                    '<td><small>' + escapeHtml(typeParts.join(', ')) + '</small></td>' +
+                    '<td>' + showAssetCell + '</td>' +
+                    '<td>' + showActionCell + '</td>' +
                     '</tr>';
+
+                for (var ci = 0; ci < show.entries.length; ci++) {
+                    var entry = show.entries[ci];
+                    var eLiveHtml = '';
+                    if (Array.isArray(entry.live_tags)) {
+                        for (var eli = 0; eli < entry.live_tags.length; eli++) {
+                            eLiveHtml += '<div class="badge badge-live" style="margin-bottom:2px;">Live: ' + escapeHtml(entry.live_tags[eli]) + '</div>';
+                        }
+                    }
+                    var eStatusColor = getStatusColor(entry.status);
+                    var eExcSuffix = (!entry.is_series && entry.is_exception && entry.is_past)
+                        ? '<br><small style="color:orange;">(Exception)</small>'
+                        : '';
+                    var eStatusCell = '<span class="show-child-connector" aria-hidden="true">&#8627;</span>' +
+                        eLiveHtml +
+                        '<span style="color:' + eStatusColor + '; font-weight:bold;">' + escapeHtml(entry.status) + '</span>' +
+                        eExcSuffix;
+
+                    var ePrioCell = '<span class="priority-badge ' + getPrioClass(entry.prio_class) + '">' + escapeHtml(entry.prio_label) + '</span>';
+
+                    var schedLabel = entry.recurrence_summary || (entry.is_series ? 'Recurring' : (entry.is_exception ? 'Exception' : 'One-off'));
+                    var eNameCell = (entry.status === 'Past' && entry.start_ts !== null && entry.end_ts !== null)
+                        ? renderStatsTrigger(entry, schedLabel)
+                        : escapeHtml(schedLabel);
+                    if (entry.preemption_label) {
+                        eNameCell += '<br><small class="preempted-label">' + escapeHtml(entry.preemption_label) + '</small>';
+                    } else if (entry.is_modified) {
+                        eNameCell += '<br><small class="preempted-label">Preempted</small>';
+                    }
+
+                    var eAssetCell = (Number(entry.asset_id || 0) === Number(show.asset_id || 0))
+                        ? '<span class="show-same-asset">Same as show</span>'
+                        : '<span class="show-mixed-badge">' + escapeHtml(entry.filename_original || 'N/A') + '</span>';
+
+                    var eRo = (entry.status === 'Past' || entry.status === 'Ended');
+                    var eBtnText = eRo ? 'View' : 'Edit Time';
+                    var eBtnClass = eRo ? '' : 'btn-secondary';
+                    var eBtnStyle = eRo ? ' style="background:#555; color:#aaa;"' : '';
+                    var entryKey = entry.entry_key || (entry.is_series ? ('recur_' + entry.id) : ('event_' + entry.id));
+                    var entryEditHref = 'edit_event.php?show=' + encodeURIComponent(show.show_name) + '&edit_entry=' + encodeURIComponent(entryKey) + querySuffix;
+                    var eActionCell = '<a href="' + escapeHtml(entryEditHref) + '" class="btn btn-sm ' + eBtnClass + '"' +
+                        ' aria-label="' + escapeHtml(eBtnText + ' for ' + show.show_name) + '"' +
+                        eBtnStyle + '>' + eBtnText + '</a>';
+
+                    html += '<tr class="show-child-row"' +
+                        ' data-parent-show="' + escapeHtml(show.show_key) + '"' +
+                        ' id="show-entries-' + i + '-' + ci + '"' +
+                        (isExpanded ? '' : ' hidden') + '>' +
+                        '<td>' + eStatusCell + '</td>' +
+                        '<td>' + ePrioCell + '</td>' +
+                        '<td>' + eNameCell + '</td>' +
+                        '<td>' + escapeHtml(entry.tag_names) + '</td>' +
+                        '<td>' + renderTimeCell(entry.start_main, entry.start_sub_lines) + '</td>' +
+                        '<td>' + renderTimeCell(entry.end_main, entry.end_sub_lines) + '</td>' +
+                        '<td>' + eAssetCell + '</td>' +
+                        '<td>' + eActionCell + '</td>' +
+                        '</tr>';
+                }
             }
             tableBody.innerHTML = html;
         }
@@ -550,18 +858,21 @@
         function renderList() {
             syncClearBtn();
 
+            var shows = groupIntoShows(state.items);
             var filtered = [];
-            for (var i = 0; i < state.items.length; i++) {
-                var item = state.items[i];
-                if (state.type === 'recurring' && !item.is_series) continue;
-                if (state.type === 'one_off' && item.is_series) continue;
-
+            for (var i = 0; i < shows.length; i++) {
+                var show = shows[i];
                 var score = 100.0;
                 if (state.q !== '') {
-                    score = scoreEvent(state.q, item);
+                    score = scoreEvent(state.q, {
+                        event_name: show.show_name,
+                        tag_names: show.tag_names,
+                        filename_original: show.all_asset_names
+                    });
                     if (score <= 0.0) continue;
                 }
-                filtered.push({ item: item, score: score });
+                show.search_score = score;
+                filtered.push({ item: show, score: score });
             }
 
             var useRelevanceSort = (state.q !== '' && !state.hasExplicitSort);
@@ -587,8 +898,8 @@
                         valB = Number(b.priority || 0);
                         break;
                     case 'name':
-                        valA = String(a.event_name || '').toLowerCase();
-                        valB = String(b.event_name || '').toLowerCase();
+                        valA = String(a.show_name || '').toLowerCase();
+                        valB = String(b.show_name || '').toLowerCase();
                         break;
                     case 'start_time':
                     default:
@@ -601,7 +912,9 @@
                     if (state.q !== '' && entryB.score !== entryA.score) {
                         return entryB.score - entryA.score;
                     }
-                    return 0;
+                    var na = String(a.show_name || '').toLowerCase();
+                    var nb = String(b.show_name || '').toLowerCase();
+                    return na < nb ? -1 : (na > nb ? 1 : 0);
                 }
 
                 if (state.sortCol === 'priority') {
@@ -612,6 +925,10 @@
             });
 
             var totalItems = filtered.length;
+            var totalEntries = 0;
+            for (var fi = 0; fi < filtered.length; fi++) {
+                totalEntries += filtered[fi].item.entry_count;
+            }
             var totalPages = Math.max(1, Math.ceil(totalItems / state.perPage));
             state.page = Math.max(1, Math.min(state.page, totalPages));
             var offset = (state.page - 1) * state.perPage;
@@ -624,10 +941,11 @@
 
             if (metaTextEl) {
                 var activeLabel = state.hidePast ? 'active ' : '';
-                var plural = totalItems === 1 ? 'event' : 'events';
+                var showPlural = totalItems === 1 ? 'show' : 'shows';
+                var entryPlural = totalEntries === 1 ? 'entry' : 'entries';
                 var summary = totalItems > 0
-                    ? ('Showing ' + showingStart + '–' + showingEnd + ' of ' + totalItems + ' ' + activeLabel + plural)
-                    : ('0 ' + activeLabel + 'events');
+                    ? ('Showing ' + showingStart + '–' + showingEnd + ' of ' + totalItems + ' ' + activeLabel + showPlural + ' (' + totalEntries + ' ' + entryPlural + ')')
+                    : ('0 ' + activeLabel + 'shows');
                 if (state.q !== '') {
                     summary += ' matching \u201c' + state.q + '\u201d';
                 }
@@ -794,6 +1112,29 @@
         }
 
         tableBody.addEventListener('click', function (e) {
+            var expandBtn = e.target.closest('.show-expand-btn');
+            if (expandBtn) {
+                e.preventDefault();
+                var showKey = expandBtn.getAttribute('data-show-key') || '';
+                var isExpanded = expandBtn.getAttribute('aria-expanded') === 'true';
+                var nextExpanded = !isExpanded;
+                expandBtn.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
+                if (showKey !== '') {
+                    if (nextExpanded) {
+                        collapsedShows.delete(showKey);
+                    } else {
+                        collapsedShows.add(showKey);
+                    }
+                    var childRows = tableBody.querySelectorAll('tr.show-child-row');
+                    for (var ri = 0; ri < childRows.length; ri++) {
+                        if (childRows[ri].getAttribute('data-parent-show') === showKey) {
+                            childRows[ri].hidden = !nextExpanded;
+                        }
+                    }
+                }
+                return;
+            }
+
             var showPastLink = e.target.closest('a[data-action="show-past"]');
             if (!showPastLink) return;
             e.preventDefault();

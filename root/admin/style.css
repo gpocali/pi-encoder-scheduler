@@ -1710,3 +1710,320 @@ dialog.ext-dialog::backdrop {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* Show Grouping (List View) */
+.show-group-row {
+    background: #232328;
+    border-left: 3px solid var(--accent-color);
+}
+
+.show-group-row:hover {
+    background: #2a2a31;
+}
+
+.show-expand-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: transparent;
+    color: var(--text-color);
+    border: none;
+    padding: 4px 6px;
+    margin: -4px -6px;
+    border-radius: 4px;
+    font-size: 1em;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+
+.show-expand-btn:hover {
+    background: rgba(187, 134, 252, 0.12);
+    opacity: 1;
+}
+
+.show-expand-btn:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
+}
+
+.show-expand-btn .bi-chevron-down {
+    color: var(--accent-color);
+    font-size: 0.85em;
+    transition: transform 0.16s ease;
+    flex-shrink: 0;
+}
+
+.show-expand-btn[aria-expanded="false"] .bi-chevron-down {
+    transform: rotate(-90deg);
+}
+
+.show-count-pill {
+    display: inline-block;
+    margin-top: 4px;
+    padding: 2px 7px;
+    border-radius: 10px;
+    font-size: 0.75em;
+    font-weight: 600;
+    background: rgba(187, 134, 252, 0.16);
+    color: var(--accent-color);
+    border: 1px solid rgba(187, 134, 252, 0.35);
+}
+
+.show-child-row {
+    background: #18181c;
+}
+
+.show-child-row[hidden] {
+    display: none;
+}
+
+.show-child-row:hover {
+    background: #202026;
+}
+
+.show-child-row td:first-child {
+    padding-left: 1.5em;
+}
+
+.show-child-connector {
+    color: #777;
+    margin-right: 6px;
+    font-weight: bold;
+}
+
+.show-mixed-badge {
+    display: inline-block;
+    margin-top: 3px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 0.78em;
+    font-weight: 600;
+    background: rgba(255, 165, 0, 0.14);
+    color: orange;
+    border: 1px solid rgba(255, 165, 0, 0.4);
+}
+
+.show-same-asset {
+    color: #888;
+    font-size: 0.88em;
+    font-style: italic;
+}
+
+.show-varies-note {
+    font-size: 0.75em;
+    color: #999;
+    margin-top: 3px;
+}
+
+/* Show Editor & Create Show */
+.show-graphic-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.show-graphic-thumb {
+    width: 112px;
+    height: 63px;
+    background: #111;
+    border: 1px solid #3a3a3a;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    flex-shrink: 0;
+    color: #888;
+    font-size: 0.8em;
+    font-weight: 600;
+}
+
+.show-graphic-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.show-correlation-banner {
+    background: rgba(3, 218, 198, 0.1);
+    border: 1px solid rgba(3, 218, 198, 0.45);
+    border-radius: 6px;
+    padding: 12px 14px;
+    margin-bottom: 1.25em;
+}
+
+.show-correlation-banner[hidden] {
+    display: none;
+}
+
+.show-correlation-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.show-correlation-sync {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 10px 0 0;
+    font-weight: normal;
+    color: #e0e0e0;
+    cursor: pointer;
+}
+
+.show-correlation-sync[hidden] {
+    display: none;
+}
+
+.show-correlation-sync input[type="checkbox"] {
+    width: auto;
+    margin: 0;
+    accent-color: var(--accent-color);
+}
+
+.show-times-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 1em;
+}
+
+.show-times-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.show-hide-past-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 12px;
+    margin: 0;
+    background: #2c2c2c;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-color);
+    font-size: 0.9em;
+    font-weight: normal;
+    cursor: pointer;
+    user-select: none;
+}
+
+.show-hide-past-label input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--accent-color);
+    cursor: pointer;
+}
+
+.show-entry-card {
+    background: #232328;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 16px;
+    margin-bottom: 14px;
+}
+
+.show-entry-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.entry-card-title {
+    color: var(--accent-color);
+    font-size: 1em;
+}
+
+.show-entry-highlighted {
+    background: rgba(187, 134, 252, 0.12) !important;
+    outline: 1px solid rgba(187, 134, 252, 0.55);
+}
+
+.show-entry-dialog {
+    width: min(94vw, 680px);
+}
+
+/* Responsive Schedule Times Table */
+.show-times-wrapper {
+    overflow: auto;
+    max-inline-size: 100%;
+    max-block-size: min(620px, 75vh);
+    container-type: inline-size;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+.show-times-table {
+    margin-top: 0;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+
+.show-times-table thead {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+}
+
+.show-times-table tr[hidden] {
+    display: none;
+}
+
+@container (width < 680px) {
+    .show-times-table,
+    .show-times-table thead,
+    .show-times-table tbody,
+    .show-times-table tr,
+    .show-times-table th,
+    .show-times-table td {
+        display: block;
+    }
+
+    .show-times-table thead {
+        display: none;
+    }
+
+    .show-times-table tbody tr {
+        margin-block-end: 12px;
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        background: #222;
+        padding: 8px 10px;
+    }
+
+    .show-times-table tbody tr[hidden] {
+        display: none;
+    }
+
+    .show-times-table td {
+        border-bottom: 1px solid #2d2d2d;
+        padding: 6px 4px;
+    }
+
+    .show-times-table td:last-child {
+        border-bottom: none;
+    }
+
+    .show-times-table td[data-label]::before {
+        content: attr(data-label) ": ";
+        font-weight: 600;
+        color: #aaa;
+        margin-right: 6px;
+    }
+}
