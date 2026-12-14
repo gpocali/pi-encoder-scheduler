@@ -538,6 +538,15 @@ if ($view == 'list') {
     $events = ScheduleLogic::fillGaps($events, $filter_date);
 }
 
+$schedule_conflicts = $repo->getEqualPriorityConflicts($allowed_tag_ids);
+$has_live_conflict = false;
+foreach ($schedule_conflicts as $sc) {
+    if (!empty($sc['is_live'])) {
+        $has_live_conflict = true;
+        break;
+    }
+}
+
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -602,6 +611,84 @@ if ($view == 'list') {
     <?php include 'navbar.php'; ?>
 
     <div class="container">
+
+        <?php if (!empty($schedule_conflicts)):
+            $conflict_count = count($schedule_conflicts);
+            $conflict_query_str = http_build_query($_GET);
+            ?>
+            <div class="schedule-conflict-alert<?php echo $has_live_conflict ? ' is-live-conflict' : ''; ?>"
+                role="alert" aria-labelledby="conflict-alert-title">
+                <div class="conflict-alert-header">
+                    <i class="bi bi-exclamation-triangle-fill conflict-alert-icon" aria-hidden="true"></i>
+                    <div class="conflict-alert-heading-wrap">
+                        <div class="conflict-alert-title-row">
+                            <strong id="conflict-alert-title">
+                                Schedule Conflict Detected: <?php echo $conflict_count; ?> overlapping show
+                                <?php echo $conflict_count === 1 ? 'pair shares' : 'pairs share'; ?> the same tag and priority
+                            </strong>
+                            <?php if ($has_live_conflict): ?>
+                                <span class="badge badge-live">LIVE CONFLICT</span>
+                            <?php endif; ?>
+                        </div>
+                        <p class="conflict-alert-subtext">
+                            Overlapping shows with the same tag and priority do not automatically preempt each other. Adjust priority, tags, or schedule times to resolve.
+                        </p>
+                    </div>
+                </div>
+
+                <details class="conflict-alert-details"<?php echo $conflict_count <= 3 ? ' open' : ''; ?>>
+                    <summary>
+                        <span>View conflict details (<?php echo $conflict_count; ?>)</span>
+                    </summary>
+                    <ul class="conflict-alert-list" role="list">
+                        <?php foreach ($schedule_conflicts as $conflict): ?>
+                            <li class="conflict-alert-item">
+                                <div class="conflict-item-meta">
+                                    <?php if (!empty($conflict['is_live'])): ?>
+                                        <span class="badge badge-live">LIVE NOW</span>
+                                    <?php endif; ?>
+                                    <?php foreach ($conflict['tag_names'] as $cTag): ?>
+                                        <span class="tag-badge"><?php echo htmlspecialchars($cTag); ?></span>
+                                    <?php endforeach; ?>
+                                    <span class="priority-badge <?php echo htmlspecialchars($conflict['prio_class']); ?>">
+                                        <?php echo htmlspecialchars($conflict['prio_label']); ?>
+                                    </span>
+                                    <span class="conflict-overlap-window">
+                                        Overlap: <?php echo htmlspecialchars(ScheduleLogic::formatConflictTimeWindow($conflict['overlap_start'], $conflict['overlap_end'])); ?>
+                                    </span>
+                                    <?php if (!empty($conflict['is_recurring_pair'])): ?>
+                                        <span class="conflict-recur-pill">Recurring overlap</span>
+                                    <?php endif; ?>
+                                </div>
+                                <div class="conflict-item-shows">
+                                    <?php foreach ([$conflict['event_a'], $conflict['event_b']] as $cEvIdx => $cEv):
+                                        $cEditHref = 'edit_event.php?show=' . rawurlencode($cEv['event_name'])
+                                            . '&edit_entry=' . rawurlencode($cEv['entry_key'])
+                                            . ($conflict_query_str !== '' ? '&' . $conflict_query_str : '');
+                                        $cTimeLabel = ScheduleLogic::formatConflictTimeWindow($cEv['start_time'], $cEv['end_time']);
+                                        ?>
+                                        <?php if ($cEvIdx > 0): ?>
+                                            <span class="conflict-vs" aria-hidden="true">vs</span>
+                                        <?php endif; ?>
+                                        <div class="conflict-show-chip">
+                                            <div class="conflict-show-info">
+                                                <span class="conflict-show-name"><?php echo htmlspecialchars($cEv['event_name']); ?></span>
+                                                <span class="conflict-show-time">
+                                                    <?php echo htmlspecialchars($cEv['recurrence_summary']); ?> &middot; <?php echo htmlspecialchars($cTimeLabel); ?>
+                                                </span>
+                                            </div>
+                                            <a href="<?php echo htmlspecialchars($cEditHref); ?>"
+                                                class="btn btn-sm btn-secondary conflict-edit-link"
+                                                aria-label="<?php echo htmlspecialchars('Edit ' . $cEv['event_name'], ENT_QUOTES); ?>">Edit</a>
+                                        </div>
+                                    <?php endforeach; ?>
+                                </div>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                </details>
+            </div>
+        <?php endif; ?>
 
         <!-- Live Monitor -->
         <h2 style="margin-top:0;">Live Monitor</h2>
@@ -967,7 +1054,7 @@ if ($view == 'list') {
                                 </td>
                                 <td>
                                     <button type="button" class="show-expand-btn"
-                                        aria-expanded="true"
+                                        aria-expanded="false"
                                         aria-controls="<?php echo htmlspecialchars($controls_attr); ?>"
                                         aria-label="<?php echo htmlspecialchars('Toggle schedules for ' . $show['show_name'], ENT_QUOTES); ?>"
                                         data-show-key="<?php echo htmlspecialchars($show['show_key'], ENT_QUOTES); ?>">
@@ -1000,7 +1087,8 @@ if ($view == 'list') {
                                 ?>
                                 <tr class="show-child-row"
                                     data-parent-show="<?php echo htmlspecialchars($show['show_key'], ENT_QUOTES); ?>"
-                                    id="show-entries-<?php echo $show_idx . '-' . $ci; ?>">
+                                    id="show-entries-<?php echo $show_idx . '-' . $ci; ?>"
+                                    hidden>
                                     <td>
                                         <span class="show-child-connector" aria-hidden="true">&#8627;</span>
                                         <?php if (!empty($entry['live_tags'])): ?>

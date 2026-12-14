@@ -356,7 +356,7 @@
             return queryStr;
         }
 
-        var collapsedShows = new Set();
+        var expandedShows = new Set();
 
         function normalizeShowName(name) {
             return String(name || '').trim().toLowerCase();
@@ -684,7 +684,7 @@
                 }
 
                 // Multi-entry Show header row
-                var isExpanded = !collapsedShows.has(show.show_key);
+                var isExpanded = expandedShows.has(show.show_key);
                 var showLiveHtml = '';
                 if (Array.isArray(show.live_tags)) {
                     for (var sli = 0; sli < show.live_tags.length; sli++) {
@@ -1121,9 +1121,9 @@
                 expandBtn.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
                 if (showKey !== '') {
                     if (nextExpanded) {
-                        collapsedShows.delete(showKey);
+                        expandedShows.add(showKey);
                     } else {
-                        collapsedShows.add(showKey);
+                        expandedShows.delete(showKey);
                     }
                     var childRows = tableBody.querySelectorAll('tr.show-child-row');
                     for (var ri = 0; ri < childRows.length; ri++) {

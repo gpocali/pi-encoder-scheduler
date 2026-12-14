@@ -682,4 +682,733 @@ class ScheduleLogic
 
         return $filled;
     }
+
+    /**
+     * Format a human-readable recurrence summary (e.g., "Daily", "Weekly (Mon, Wed)").
+     */
+    public static function formatRecurrenceSummary(array $seriesRow): string
+    {
+        $type = (string) ($seriesRow['recurrence_type'] ?? '');
+        $label = ucfirst($type !== '' ? $type : 'Recurring');
+        if ($type === 'weekly' && isset($seriesRow['recurrence_days']) && $seriesRow['recurrence_days'] !== '') {
+            $daysMap = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+            $days = explode(',', (string) $seriesRow['recurrence_days']);
+            $dayNames = [];
+            foreach ($days as $d) {
+                $idx = trim($d);
+                if (isset($daysMap[$idx])) {
+                    $dayNames[] = $daysMap[$idx];
+                }
+            }
+            if (!empty($dayNames)) {
+                $label .= ' (' . implode(', ', $dayNames) . ')';
+            }
+        }
+        return $label;
+    }
+
+    /**
+     * Expand a recurring series row into UTC occurrence segments within [$rangeStartUtc, $rangeEndUtc).
+     */
+    public static function expandRecurringSeries(
+        array $series,
+        string $rangeStartUtc,
+        string $rangeEndUtc,
+        string $timezone = 'America/New_York'
+    ): array {
+        $seriesId = (int) ($series['id'] ?? 0);
+        $startDate = (string) ($series['start_date'] ?? '');
+        $startTime = (string) ($series['start_time'] ?? '');
+        $duration = (int) ($series['duration'] ?? 0);
+        if ($seriesId <= 0 || $startDate === '' || $startTime === '' || $duration <= 0) {
+            return [];
+        }
+
+        $tzLocal = new DateTimeZone($timezone);
+        $tzUtc = new DateTimeZone('UTC');
+
+        $sDate = new DateTime($startDate, $tzLocal);
+        $sDate->setTime(0, 0, 0);
+        $eDate = !empty($series['end_date']) ? new DateTime((string) $series['end_date'], $tzLocal) : null;
+        if ($eDate !== null) {
+            $eDate->setTime(0, 0, 0);
+        }
+
+        $rStart = new DateTime($rangeStartUtc, $tzUtc);
+        $rEnd = new DateTime($rangeEndUtc, $tzUtc);
+
+        $iterStart = clone $sDate;
+        $rStartLocal = (clone $rStart)->setTimezone($tzLocal)->modify('-1 day');
+        $rStartLocal->setTime(0, 0, 0);
+        if ($rStartLocal > $iterStart) {
+            $iterStart = $rStartLocal;
+        }
+
+        $iterEnd = (clone $rEnd)->setTimezone($tzLocal);
+        $iterEnd->setTime(0, 0, 0);
+        if ($eDate !== null && $eDate < $iterEnd) {
+            $iterEnd = $eDate;
+        }
+
+        if ($iterStart > $iterEnd) {
+            return [];
+        }
+
+        $timeParts = explode(':', $startTime);
+        $h = (int) ($timeParts[0] ?? 0);
+        $m = (int) ($timeParts[1] ?? 0);
+        $s = (int) ($timeParts[2] ?? 0);
+
+        $recurType = (string) ($series['recurrence_type'] ?? '');
+        $days = [];
+        if ($recurType === 'weekly' && isset($series['recurrence_days']) && $series['recurrence_days'] !== '') {
+            $days = array_map('trim', explode(',', (string) $series['recurrence_days']));
+        }
+
+        $summary = self::formatRecurrenceSummary($series);
+        $instances = [];
+        $current = clone $iterStart;
+
+        while ($current <= $iterEnd) {
+            $match = false;
+            if ($recurType === 'daily') {
+                $match = true;
+            } elseif ($recurType === 'weekly') {
+                if (in_array($current->format('w'), $days, true)) {
+                    $match = true;
+                }
+            }
+
+            if ($match) {
+                $startDt = clone $current;
+                $startDt->setTime($h, $m, $s);
+                $endDt = (clone $startDt)->modify("+{$duration} seconds");
+
+                $startUtc = (clone $startDt)->setTimezone($tzUtc);
+                $endUtc = (clone $endDt)->setTimezone($tzUtc);
+
+                if ($startUtc < $rEnd && $endUtc > $rStart) {
+                    $inst = $series;
+                    $inst['id'] = 'recur_' . $seriesId . '_' . $startUtc->getTimestamp();
+                    $inst['entry_key'] = 'recur_' . $seriesId;
+                    $inst['recurring_event_id'] = $seriesId;
+                    $inst['start_time'] = $startUtc->format('Y-m-d H:i:s');
+                    $inst['end_time'] = $endUtc->format('Y-m-d H:i:s');
+                    $inst['is_generated'] = true;
+                    $inst['is_series'] = true;
+                    $inst['is_exception'] = 0;
+                    $inst['recurrence_summary'] = $summary;
+                    $instances[] = $inst;
+                }
+            }
+
+            $current->modify('+1 day');
+        }
+
+        return $instances;
+    }
+
+    /**
+     * Find pairs of distinct events/shows sharing at least one tag and the same priority
+     * with strictly overlapping time intervals.
+     *
+     * @param array $events List of event segments/instances with start_time, end_time, priority, and tag_id/tag_ids.
+     * @param array $tagNamesById Optional map of tag_id => tag_name.
+     * @param string|null $nowUtc Optional UTC cutoff ('Y-m-d H:i:s'); overlaps ending at or before $nowUtc are excluded.
+     * @return array Consolidated and sorted list of conflict records.
+     */
+    public static function findSameTagPriorityOverlaps(
+        array $events,
+        array $tagNamesById = [],
+        ?string $nowUtc = null
+    ): array {
+        $nowTs = ($nowUtc !== null && $nowUtc !== '') ? strtotime($nowUtc . ' UTC') : null;
+        if ($nowTs === false) {
+            $nowTs = null;
+        }
+
+        $buckets = [];
+        $seenBucketEntries = [];
+
+        foreach ($events as $ev) {
+            if (($ev['type'] ?? '') === 'default_gap') {
+                continue;
+            }
+            $startStr = (string) ($ev['start_time'] ?? '');
+            $endStr = (string) ($ev['end_time'] ?? '');
+            if ($startStr === '' || $endStr === '') {
+                continue;
+            }
+
+            $startTs = strtotime($startStr . ' UTC');
+            $endTs = strtotime($endStr . ' UTC');
+            if ($startTs === false || $endTs === false || $startTs >= $endTs) {
+                continue;
+            }
+            if ($nowTs !== null && $endTs <= $nowTs) {
+                continue;
+            }
+
+            $tagIds = self::extractTagIds($ev);
+            if (empty($tagIds)) {
+                continue;
+            }
+
+            $entryKey = self::resolveCanonicalEntryKey($ev);
+            if ($entryKey === '') {
+                continue;
+            }
+
+            $isSeries = !empty($ev['is_series']) || strpos($entryKey, 'recur_') === 0;
+            $isException = !$isSeries && !empty($ev['is_exception']);
+            $recurSummary = (string) ($ev['recurrence_summary'] ?? '');
+            if ($recurSummary === '') {
+                if ($isSeries) {
+                    $recurSummary = !empty($ev['recurrence_type'])
+                        ? self::formatRecurrenceSummary($ev)
+                        : 'Recurring';
+                } else {
+                    $recurSummary = $isException ? 'Exception' : 'One-off';
+                }
+            }
+
+            $priority = (int) ($ev['priority'] ?? 0);
+            $eventName = (string) ($ev['event_name'] ?? '');
+
+            foreach ($tagIds as $tagId) {
+                $dedupKey = $tagId . '|' . $priority . '|' . $entryKey . '|' . $startTs . '|' . $endTs;
+                if (isset($seenBucketEntries[$dedupKey])) {
+                    continue;
+                }
+                $seenBucketEntries[$dedupKey] = true;
+
+                $tagName = '';
+                if (!empty($ev['tag_name']) && !empty($ev['tag_id']) && (int) $ev['tag_id'] === $tagId) {
+                    $tagName = (string) $ev['tag_name'];
+                } elseif (isset($tagNamesById[$tagId])) {
+                    $tagName = (string) $tagNamesById[$tagId];
+                }
+
+                $buckets[$tagId][$priority][] = [
+                    'entry_key' => $entryKey,
+                    'event_name' => $eventName,
+                    'start_time' => gmdate('Y-m-d H:i:s', $startTs),
+                    'end_time' => gmdate('Y-m-d H:i:s', $endTs),
+                    'start_ts' => $startTs,
+                    'end_ts' => $endTs,
+                    'is_series' => $isSeries,
+                    'recurrence_summary' => $recurSummary,
+                    'tag_id' => $tagId,
+                    'tag_name' => $tagName,
+                ];
+            }
+        }
+
+        $conflicts = [];
+
+        foreach ($buckets as $tagId => $byPriority) {
+            foreach ($byPriority as $priority => $items) {
+                if (count($items) < 2) {
+                    continue;
+                }
+
+                usort($items, function ($a, $b) {
+                    if ($a['start_ts'] !== $b['start_ts']) {
+                        return $a['start_ts'] <=> $b['start_ts'];
+                    }
+                    if ($a['end_ts'] !== $b['end_ts']) {
+                        return $a['end_ts'] <=> $b['end_ts'];
+                    }
+                    return strcmp($a['entry_key'], $b['entry_key']);
+                });
+
+                $active = [];
+                foreach ($items as $curr) {
+                    $nextActive = [];
+                    foreach ($active as $prev) {
+                        if ($prev['end_ts'] <= $curr['start_ts']) {
+                            continue;
+                        }
+                        $nextActive[] = $prev;
+
+                        if ($prev['entry_key'] === $curr['entry_key']) {
+                            continue;
+                        }
+
+                        $ovStart = max($prev['start_ts'], $curr['start_ts']);
+                        $ovEnd = min($prev['end_ts'], $curr['end_ts']);
+                        if ($ovStart >= $ovEnd) {
+                            continue;
+                        }
+                        if ($nowTs !== null && $ovEnd <= $nowTs) {
+                            continue;
+                        }
+
+                        $isLive = ($nowTs !== null && $ovStart <= $nowTs && $ovEnd > $nowTs);
+                        if (strcmp($prev['entry_key'], $curr['entry_key']) < 0) {
+                            $first = $prev;
+                            $second = $curr;
+                        } else {
+                            $first = $curr;
+                            $second = $prev;
+                        }
+                        $pairKey = $first['entry_key'] . '|' . $second['entry_key'] . '|' . $priority;
+
+                        // Order displayed events by earliest start_time, then case-insensitive name
+                        if (
+                            $prev['start_ts'] < $curr['start_ts'] ||
+                            ($prev['start_ts'] === $curr['start_ts'] && strcasecmp($prev['event_name'], $curr['event_name']) <= 0)
+                        ) {
+                            $dispA = $prev;
+                            $dispB = $curr;
+                        } else {
+                            $dispA = $curr;
+                            $dispB = $prev;
+                        }
+
+                        if (!isset($conflicts[$pairKey])) {
+                            $prioMeta = self::getPriorityMeta((int) $priority);
+                            $conflicts[$pairKey] = [
+                                'pair_key' => $pairKey,
+                                'priority' => (int) $priority,
+                                'prio_label' => $prioMeta['label'],
+                                'prio_class' => $prioMeta['class'],
+                                'tags_map' => [],
+                                'windows_map' => [],
+                                'overlap_start_ts' => $ovStart,
+                                'overlap_end_ts' => $ovEnd,
+                                'overlap_start' => gmdate('Y-m-d H:i:s', $ovStart),
+                                'overlap_end' => gmdate('Y-m-d H:i:s', $ovEnd),
+                                'is_live' => $isLive,
+                                'is_recurring_pair' => ($dispA['is_series'] && $dispB['is_series']),
+                                'event_a' => self::formatConflictEventSummary($dispA),
+                                'event_b' => self::formatConflictEventSummary($dispB),
+                            ];
+                        }
+
+                        $tagLabel = $curr['tag_name'] !== '' ? $curr['tag_name'] : ($prev['tag_name'] !== '' ? $prev['tag_name'] : ('Tag #' . $tagId));
+                        $conflicts[$pairKey]['tags_map'][(int) $tagId] = $tagLabel;
+                        $conflicts[$pairKey]['windows_map'][$ovStart . '-' . $ovEnd] = true;
+
+                        $replaceRep = false;
+                        if ($isLive && !$conflicts[$pairKey]['is_live']) {
+                            $replaceRep = true;
+                        } elseif ($isLive === $conflicts[$pairKey]['is_live'] && $ovStart < $conflicts[$pairKey]['overlap_start_ts']) {
+                            $replaceRep = true;
+                        }
+
+                        if ($replaceRep) {
+                            $conflicts[$pairKey]['overlap_start_ts'] = $ovStart;
+                            $conflicts[$pairKey]['overlap_end_ts'] = $ovEnd;
+                            $conflicts[$pairKey]['overlap_start'] = gmdate('Y-m-d H:i:s', $ovStart);
+                            $conflicts[$pairKey]['overlap_end'] = gmdate('Y-m-d H:i:s', $ovEnd);
+                            $conflicts[$pairKey]['is_live'] = $isLive;
+                            $conflicts[$pairKey]['event_a'] = self::formatConflictEventSummary($dispA);
+                            $conflicts[$pairKey]['event_b'] = self::formatConflictEventSummary($dispB);
+                        }
+                    }
+
+                    $nextActive[] = $curr;
+                    $active = $nextActive;
+                }
+            }
+        }
+
+        $result = [];
+        foreach ($conflicts as $c) {
+            $tagIds = array_keys($c['tags_map']);
+            sort($tagIds, SORT_NUMERIC);
+            $tagNames = array_values(array_unique($c['tags_map']));
+            usort($tagNames, 'strcasecmp');
+
+            $result[] = [
+                'pair_key' => $c['pair_key'],
+                'priority' => $c['priority'],
+                'prio_label' => $c['prio_label'],
+                'prio_class' => $c['prio_class'],
+                'tag_ids' => $tagIds,
+                'tag_names' => $tagNames,
+                'tags_display' => implode(', ', $tagNames),
+                'overlap_start' => $c['overlap_start'],
+                'overlap_end' => $c['overlap_end'],
+                'overlap_start_ts' => $c['overlap_start_ts'],
+                'overlap_end_ts' => $c['overlap_end_ts'],
+                'is_live' => $c['is_live'],
+                'occurrence_count' => count($c['windows_map']),
+                'is_recurring_pair' => $c['is_recurring_pair'],
+                'event_a' => $c['event_a'],
+                'event_b' => $c['event_b'],
+            ];
+        }
+
+        usort($result, function ($a, $b) {
+            if ($a['is_live'] !== $b['is_live']) {
+                return $a['is_live'] ? -1 : 1;
+            }
+            if ($a['overlap_start_ts'] !== $b['overlap_start_ts']) {
+                return $a['overlap_start_ts'] <=> $b['overlap_start_ts'];
+            }
+            if ($a['priority'] !== $b['priority']) {
+                return $b['priority'] <=> $a['priority'];
+            }
+            $tagCmp = strcasecmp($a['tags_display'], $b['tags_display']);
+            if ($tagCmp !== 0) {
+                return $tagCmp;
+            }
+            $aCmp = strcasecmp($a['event_a']['event_name'], $b['event_a']['event_name']);
+            if ($aCmp !== 0) {
+                return $aCmp;
+            }
+            return strcasecmp($a['event_b']['event_name'], $b['event_b']['event_name']);
+        });
+
+        return $result;
+    }
+
+    /**
+     * Detect active/upcoming same-tag, same-priority overlapping schedule conflicts across
+     * one-off events and recurring series, respecting recurring exceptions.
+     *
+     * @param array $oneOffRows One-off event rows (per-tag or with tag_ids).
+     * @param array $recurringSeriesRows Recurring series rows (per-tag or with tag_ids).
+     * @param array $exceptions Map of "{$recurring_event_id}_{$original_start_time}" => true.
+     * @param array $tagNamesById Optional map of tag_id => tag_name.
+     * @param string|null $nowUtc Optional UTC timestamp ('Y-m-d H:i:s'); defaults to current UTC time.
+     * @param string $timezone Local timezone for recurring expansion.
+     * @return array Consolidated and sorted list of conflict records.
+     */
+    public static function detectScheduleConflicts(
+        array $oneOffRows,
+        array $recurringSeriesRows,
+        array $exceptions = [],
+        array $tagNamesById = [],
+        ?string $nowUtc = null,
+        string $timezone = 'America/New_York'
+    ): array {
+        $tzUtc = new DateTimeZone('UTC');
+        $tzLocal = new DateTimeZone($timezone);
+
+        $nowStr = ($nowUtc !== null && $nowUtc !== '') ? $nowUtc : gmdate('Y-m-d H:i:s');
+        $nowDtUtc = new DateTime($nowStr, $tzUtc);
+        $nowFormatted = $nowDtUtc->format('Y-m-d H:i:s');
+        $yesterdayLocal = (clone $nowDtUtc)->setTimezone($tzLocal)->modify('-1 day')->format('Y-m-d');
+
+        $candidateEvents = [];
+        $seenCandidates = [];
+        $addCandidate = static function (array $ev) use (&$candidateEvents, &$seenCandidates): void {
+            $tagId = (int) ($ev['tag_id'] ?? 0);
+            $entryKey = self::resolveCanonicalEntryKey($ev);
+            $key = $entryKey . '|' . ($ev['start_time'] ?? '') . '|' . ($ev['end_time'] ?? '') . '|' . $tagId;
+            if ($entryKey === '' || $tagId <= 0 || isset($seenCandidates[$key])) {
+                return;
+            }
+            $seenCandidates[$key] = true;
+            $candidateEvents[] = $ev;
+        };
+
+        $oneOffsByBucket = [];
+        foreach ($oneOffRows as $row) {
+            if (($row['end_time'] ?? '') <= $nowFormatted) {
+                continue;
+            }
+            $tagIds = self::extractTagIds($row);
+            if (empty($tagIds)) {
+                continue;
+            }
+            $prio = (int) ($row['priority'] ?? 0);
+            $evId = $row['id'] ?? null;
+            if ($evId === null || $evId === '') {
+                continue;
+            }
+
+            foreach ($tagIds as $tid) {
+                $norm = $row;
+                $norm['tag_id'] = $tid;
+                if (empty($norm['tag_name']) && isset($tagNamesById[$tid])) {
+                    $norm['tag_name'] = $tagNamesById[$tid];
+                } elseif (count($tagIds) > 1 && isset($tagNamesById[$tid])) {
+                    $norm['tag_name'] = $tagNamesById[$tid];
+                }
+                unset($norm['tag_ids']);
+                $norm['entry_key'] = 'event_' . (string) $evId;
+                $norm['is_series'] = false;
+
+                $addCandidate($norm);
+                $oneOffsByBucket[$tid][$prio][] = $norm;
+            }
+        }
+
+        // Aggregate recurring series rows by series id
+        $seriesById = [];
+        foreach ($recurringSeriesRows as $sRow) {
+            $sid = (int) ($sRow['id'] ?? 0);
+            if ($sid <= 0) {
+                continue;
+            }
+            $sStart = (string) ($sRow['start_date'] ?? '');
+            $sEnd = !empty($sRow['end_date']) ? (string) $sRow['end_date'] : '';
+            if ($sEnd !== '' && ($sEnd < $yesterdayLocal || ($sStart !== '' && $sEnd < $sStart))) {
+                continue;
+            }
+
+            $tids = self::extractTagIds($sRow);
+            if (empty($tids)) {
+                continue;
+            }
+
+            if (!isset($seriesById[$sid])) {
+                $seriesById[$sid] = $sRow;
+                $seriesById[$sid]['_tag_map'] = [];
+                $seriesById[$sid]['recurrence_summary'] = self::formatRecurrenceSummary($sRow);
+            }
+            foreach ($tids as $tid) {
+                $tName = '';
+                if (!empty($sRow['tag_name']) && !empty($sRow['tag_id']) && (int) $sRow['tag_id'] === $tid) {
+                    $tName = (string) $sRow['tag_name'];
+                } elseif (isset($tagNamesById[$tid])) {
+                    $tName = (string) $tagNamesById[$tid];
+                }
+                $seriesById[$sid]['_tag_map'][$tid] = $tName;
+            }
+        }
+
+        $seriesByBucket = [];
+        foreach ($seriesById as $sid => $series) {
+            $prio = (int) ($series['priority'] ?? 0);
+            foreach ($series['_tag_map'] as $tid => $tName) {
+                $seriesByBucket[$tid][$prio][$sid] = $series;
+            }
+        }
+
+        // 1. Recurring vs One-off: expand only over overlapping one-off intervals
+        foreach ($seriesByBucket as $tid => $prioMap) {
+            foreach ($prioMap as $prio => $seriesMap) {
+                $bucketOneOffs = $oneOffsByBucket[$tid][$prio] ?? [];
+                if (empty($bucketOneOffs)) {
+                    continue;
+                }
+                foreach ($seriesMap as $series) {
+                    $sStartDate = (string) ($series['start_date'] ?? '');
+                    $sEndDate = !empty($series['end_date']) ? (string) $series['end_date'] : '';
+                    foreach ($bucketOneOffs as $ev) {
+                        $evStartLocalDt = (new DateTime($ev['start_time'], $tzUtc))->setTimezone($tzLocal);
+                        $evEndLocalDt = (new DateTime($ev['end_time'], $tzUtc))->setTimezone($tzLocal);
+                        $evStartLocalMinus1 = (clone $evStartLocalDt)->modify('-1 day')->format('Y-m-d');
+                        $evEndLocalDate = $evEndLocalDt->format('Y-m-d');
+
+                        if ($sStartDate !== '' && $sStartDate > $evEndLocalDate) {
+                            continue;
+                        }
+                        if ($sEndDate !== '' && $sEndDate < $evStartLocalMinus1) {
+                            continue;
+                        }
+
+                        $insts = self::expandRecurringSeries($series, $ev['start_time'], $ev['end_time'], $timezone);
+                        foreach ($insts as $inst) {
+                            $excKey = $inst['recurring_event_id'] . '_' . $inst['start_time'];
+                            if (isset($exceptions[$excKey])) {
+                                continue;
+                            }
+                            $inst['tag_id'] = $tid;
+                            $inst['tag_name'] = $series['_tag_map'][$tid] ?? ($tagNamesById[$tid] ?? '');
+                            unset($inst['tag_ids'], $inst['_tag_map']);
+                            $addCandidate($inst);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Recurring vs Recurring: expand over bounded horizon (14 days, extending to 56 days if masked by exceptions)
+        foreach ($seriesByBucket as $tid => $prioMap) {
+            foreach ($prioMap as $prio => $seriesMap) {
+                if (count($seriesMap) < 2) {
+                    continue;
+                }
+                $seriesList = array_values($seriesMap);
+                $count = count($seriesList);
+                for ($i = 0; $i < $count; $i++) {
+                    for ($j = $i + 1; $j < $count; $j++) {
+                        $sA = $seriesList[$i];
+                        $sB = $seriesList[$j];
+
+                        $aStart = (string) $sA['start_date'];
+                        $bStart = (string) $sB['start_date'];
+                        $aEnd = !empty($sA['end_date']) ? (string) $sA['end_date'] : null;
+                        $bEnd = !empty($sB['end_date']) ? (string) $sB['end_date'] : null;
+
+                        $pairStart = max($aStart, $bStart);
+                        $pairEnd = null;
+                        if ($aEnd !== null && $bEnd !== null) {
+                            $pairEnd = min($aEnd, $bEnd);
+                        } elseif ($aEnd !== null) {
+                            $pairEnd = $aEnd;
+                        } elseif ($bEnd !== null) {
+                            $pairEnd = $bEnd;
+                        }
+
+                        $pairStartMinus1 = (new DateTime($pairStart, $tzLocal))->modify('-1 day')->format('Y-m-d');
+                        if ($pairEnd !== null && $pairEnd < $pairStartMinus1) {
+                            continue;
+                        }
+
+                        $scanStartDate = max($yesterdayLocal, $pairStartMinus1);
+                        $scanStartDt = new DateTime($scanStartDate . ' 00:00:00', $tzLocal);
+                        $rangeStartUtc = (clone $scanStartDt)->setTimezone($tzUtc)->format('Y-m-d H:i:s');
+
+                        $capEndDate = $pairEnd !== null
+                            ? (new DateTime($pairEnd, $tzLocal))->modify('+2 days')->format('Y-m-d')
+                            : null;
+
+                        $scanWindow = static function (int $days) use ($scanStartDt, $capEndDate, $tzLocal, $tzUtc, $rangeStartUtc, $sA, $sB, $exceptions, $timezone): array {
+                            $endLocalDt = (clone $scanStartDt)->modify('+' . $days . ' days');
+                            if ($capEndDate !== null) {
+                                $capDt = new DateTime($capEndDate . ' 00:00:00', $tzLocal);
+                                if ($capDt < $endLocalDt) {
+                                    $endLocalDt = $capDt;
+                                }
+                            }
+                            $rangeEndUtc = $endLocalDt->setTimezone($tzUtc)->format('Y-m-d H:i:s');
+                            if ($rangeEndUtc <= $rangeStartUtc) {
+                                return ['a' => [], 'b' => [], 'had_exception' => false, 'has_overlap' => false];
+                            }
+
+                            $hadException = false;
+                            $filterExceptions = static function (array $insts) use ($exceptions, &$hadException): array {
+                                $kept = [];
+                                foreach ($insts as $inst) {
+                                    $excKey = $inst['recurring_event_id'] . '_' . $inst['start_time'];
+                                    if (isset($exceptions[$excKey])) {
+                                        $hadException = true;
+                                        continue;
+                                    }
+                                    $kept[] = $inst;
+                                }
+                                return $kept;
+                            };
+
+                            $instsA = $filterExceptions(self::expandRecurringSeries($sA, $rangeStartUtc, $rangeEndUtc, $timezone));
+                            $instsB = $filterExceptions(self::expandRecurringSeries($sB, $rangeStartUtc, $rangeEndUtc, $timezone));
+
+                            $hasOverlap = false;
+                            if (!empty($instsA) && !empty($instsB)) {
+                                foreach ($instsA as $ia) {
+                                    foreach ($instsB as $ib) {
+                                        if ($ia['start_time'] < $ib['end_time'] && $ib['start_time'] < $ia['end_time']) {
+                                            $hasOverlap = true;
+                                            break 2;
+                                        }
+                                    }
+                                }
+                            }
+
+                            return ['a' => $instsA, 'b' => $instsB, 'had_exception' => $hadException, 'has_overlap' => $hasOverlap];
+                        };
+
+                        $scanResult = $scanWindow(15);
+                        if (!$scanResult['has_overlap'] && $scanResult['had_exception']) {
+                            $scanResult = $scanWindow(57);
+                        }
+
+                        if ($scanResult['has_overlap']) {
+                            foreach ([$scanResult['a'], $scanResult['b']] as $instGroup) {
+                                foreach ($instGroup as $inst) {
+                                    $inst['tag_id'] = $tid;
+                                    $inst['tag_name'] = $seriesById[(int) $inst['recurring_event_id']]['_tag_map'][$tid] ?? ($tagNamesById[$tid] ?? '');
+                                    unset($inst['tag_ids'], $inst['_tag_map']);
+                                    $addCandidate($inst);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return self::findSameTagPriorityOverlaps($candidateEvents, $tagNamesById, $nowFormatted);
+    }
+
+    /**
+     * Format a UTC conflict time window in local time (e.g., "Mon, Dec 14, 2:00 PM – 3:00 PM").
+     */
+    public static function formatConflictTimeWindow(
+        string $startUtc,
+        string $endUtc,
+        string $timezone = 'America/New_York',
+        ?string $nowUtc = null
+    ): string {
+        $tzUtc = new DateTimeZone('UTC');
+        $tzLocal = new DateTimeZone($timezone);
+
+        $startLocal = (new DateTime($startUtc, $tzUtc))->setTimezone($tzLocal);
+        $endLocal = (new DateTime($endUtc, $tzUtc))->setTimezone($tzLocal);
+        $refYear = ($nowUtc !== null && $nowUtc !== '')
+            ? (new DateTime($nowUtc, $tzUtc))->setTimezone($tzLocal)->format('Y')
+            : (new DateTime('now', $tzLocal))->format('Y');
+
+        $startFmt = ($startLocal->format('Y') !== $refYear) ? 'D, M j, Y, g:i A' : 'D, M j, g:i A';
+        if ($startLocal->format('Y-m-d') === $endLocal->format('Y-m-d')) {
+            return $startLocal->format($startFmt) . ' – ' . $endLocal->format('g:i A');
+        }
+
+        $endFmt = ($endLocal->format('Y') !== $refYear) ? 'D, M j, Y, g:i A' : 'D, M j, g:i A';
+        return $startLocal->format($startFmt) . ' – ' . $endLocal->format($endFmt);
+    }
+
+    private static function extractTagIds(array $ev): array
+    {
+        $ids = [];
+        if (!empty($ev['tag_id'])) {
+            $tid = (int) $ev['tag_id'];
+            if ($tid > 0) {
+                $ids[$tid] = $tid;
+            }
+        }
+        if (!empty($ev['tag_ids'])) {
+            $rawList = is_array($ev['tag_ids']) ? $ev['tag_ids'] : explode(',', (string) $ev['tag_ids']);
+            foreach ($rawList as $raw) {
+                $raw = trim((string) $raw);
+                if ($raw !== '' && is_numeric($raw)) {
+                    $tid = (int) $raw;
+                    if ($tid > 0) {
+                        $ids[$tid] = $tid;
+                    }
+                }
+            }
+        }
+        return array_values($ids);
+    }
+
+    private static function resolveCanonicalEntryKey(array $ev): string
+    {
+        if (!empty($ev['entry_key'])) {
+            return (string) $ev['entry_key'];
+        }
+        if (!empty($ev['is_generated']) && !empty($ev['recurring_event_id'])) {
+            return 'recur_' . (int) $ev['recurring_event_id'];
+        }
+        if (isset($ev['id'])) {
+            $idStr = (string) $ev['id'];
+            if (strpos($idStr, 'recur_') === 0) {
+                $parts = explode('_', $idStr);
+                return 'recur_' . (int) ($parts[1] ?? 0);
+            }
+            if ($idStr !== '') {
+                return 'event_' . $idStr;
+            }
+        }
+        return '';
+    }
+
+    private static function formatConflictEventSummary(array $item): array
+    {
+        return [
+            'entry_key' => $item['entry_key'],
+            'event_name' => $item['event_name'],
+            'start_time' => $item['start_time'],
+            'end_time' => $item['end_time'],
+            'is_series' => $item['is_series'],
+            'recurrence_summary' => $item['recurrence_summary'],
+        ];
+    }
 }
