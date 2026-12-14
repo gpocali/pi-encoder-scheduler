@@ -103,6 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
     if (empty($errors)) {
         $pdo->prepare("UPDATE assets SET display_name = ? WHERE id = ?")->execute([$display_name, $asset_id]);
+        $asset['display_name'] = $display_name;
 
         // Update Tags
         $pdo->prepare("DELETE FROM asset_tags WHERE asset_id = ?")->execute([$asset_id]);
@@ -119,10 +120,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 }
 
 // Fetch all tags for selection
-$in_clause = implode(',', array_fill(0, count($allowed_tag_ids), '?'));
-$stmt_all_tags = $pdo->prepare("SELECT * FROM tags WHERE id IN ($in_clause) ORDER BY tag_name");
-$stmt_all_tags->execute($allowed_tag_ids);
-$all_tags = $stmt_all_tags->fetchAll(PDO::FETCH_ASSOC);
+if (!empty($allowed_tag_ids)) {
+    $in_clause = implode(',', array_fill(0, count($allowed_tag_ids), '?'));
+    $stmt_all_tags = $pdo->prepare("SELECT * FROM tags WHERE id IN ($in_clause) ORDER BY tag_name");
+    $stmt_all_tags->execute($allowed_tag_ids);
+    $all_tags = $stmt_all_tags->fetchAll(PDO::FETCH_ASSOC);
+} else {
+    $all_tags = [];
+}
 
 ?>
 <!DOCTYPE html>
@@ -190,10 +195,11 @@ $all_tags = $stmt_all_tags->fetchAll(PDO::FETCH_ASSOC);
                     <label>Tags</label>
                     <div class="tag-toggle-group">
                         <?php foreach ($all_tags as $tag): ?>
-                                <label class="tag-toggle <?php echo in_array($tag['id'], $current_tag_ids) ? 'active' : ''; ?>"
-                                    onclick="this.classList.toggle('active')">
+                                <label class="tag-toggle <?php echo in_array($tag['id'], $current_tag_ids) ? 'active' : ''; ?>">
                                     <?php echo htmlspecialchars($tag['tag_name']); ?>
-                                    <input type="checkbox" name="tag_ids[]" value="<?php echo $tag['id']; ?>" <?php echo in_array($tag['id'], $current_tag_ids) ? 'checked' : ''; ?>>
+                                    <input type="checkbox" name="tag_ids[]" value="<?php echo $tag['id']; ?>"
+                                        onchange="this.closest('.tag-toggle').classList.toggle('active', this.checked)"
+                                        <?php echo in_array($tag['id'], $current_tag_ids) ? 'checked' : ''; ?>>
                                 </label>
                         <?php endforeach; ?>
                     </div>
@@ -206,6 +212,14 @@ $all_tags = $stmt_all_tags->fetchAll(PDO::FETCH_ASSOC);
             </form>
         </div>
     </div>
+    <script>
+        function syncEditAssetTagToggles() {
+            document.querySelectorAll('.tag-toggle input[type="checkbox"]').forEach(cb => {
+                cb.closest('.tag-toggle').classList.toggle('active', cb.checked);
+            });
+        }
+        window.addEventListener('pageshow', syncEditAssetTagToggles);
+    </script>
 </body>
 
 </html>

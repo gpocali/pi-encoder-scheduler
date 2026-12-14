@@ -125,10 +125,8 @@ class EventRepository
             unset($ev);
         }
 
-        // Sort by start time
-        usort($resolved, function ($a, $b) {
-            return strcmp($a['start_time'], $b['start_time']);
-        });
+        // Sort chronologically
+        usort($resolved, [ScheduleLogic::class, 'compareEventsChronologically']);
 
         return $resolved;
     }
@@ -494,7 +492,7 @@ class EventRepository
                 LEFT JOIN event_tags et ON e.id = et.event_id
                 LEFT JOIN tags t ON et.tag_id = t.id
                 LEFT JOIN assets a ON e.asset_id = a.id
-                WHERE e.end_time >= ? AND e.start_time <= ?
+                WHERE e.end_time > ? AND e.start_time < ?
             ";
         } else {
             $sql = "
@@ -503,7 +501,7 @@ class EventRepository
                 LEFT JOIN event_tags et ON e.id = et.event_id
                 LEFT JOIN tags t ON et.tag_id = t.id
                 LEFT JOIN assets a ON e.asset_id = a.id
-                WHERE e.end_time >= ? AND e.start_time <= ?
+                WHERE e.end_time > ? AND e.start_time < ?
             ";
         }
 

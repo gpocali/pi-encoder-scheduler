@@ -32,6 +32,55 @@ class ScheduleLogic
     }
 
     /**
+     * Compares two event segments chronologically with deterministic tie-breaking.
+     *
+     * @param array $a
+     * @param array $b
+     * @return int
+     */
+    public static function compareEventsChronologically(array $a, array $b): int
+    {
+        $aStartStr = (string) ($a['start_time'] ?? '');
+        $bStartStr = (string) ($b['start_time'] ?? '');
+        $aStartTs = $aStartStr !== '' ? strtotime($aStartStr . ' UTC') : false;
+        $bStartTs = $bStartStr !== '' ? strtotime($bStartStr . ' UTC') : false;
+
+        if ($aStartTs !== false && $bStartTs !== false) {
+            if ($aStartTs !== $bStartTs) {
+                return $aStartTs <=> $bStartTs;
+            }
+        } else {
+            $cmp = strcmp($aStartStr, $bStartStr);
+            if ($cmp !== 0) {
+                return $cmp;
+            }
+        }
+
+        $aEndStr = (string) ($a['end_time'] ?? '');
+        $bEndStr = (string) ($b['end_time'] ?? '');
+        $aEndTs = $aEndStr !== '' ? strtotime($aEndStr . ' UTC') : false;
+        $bEndTs = $bEndStr !== '' ? strtotime($bEndStr . ' UTC') : false;
+
+        if ($aEndTs !== false && $bEndTs !== false) {
+            if ($aEndTs !== $bEndTs) {
+                return $aEndTs <=> $bEndTs;
+            }
+        } else {
+            $cmp = strcmp($aEndStr, $bEndStr);
+            if ($cmp !== 0) {
+                return $cmp;
+            }
+        }
+
+        $prioCmp = (int) ($b['priority'] ?? 0) <=> (int) ($a['priority'] ?? 0);
+        if ($prioCmp !== 0) {
+            return $prioCmp;
+        }
+
+        return strcasecmp((string) ($a['event_name'] ?? ''), (string) ($b['event_name'] ?? ''));
+    }
+
+    /**
      * Resolves schedule conflicts by priority.
      *
      * @param array $events List of events. Each event must have:
@@ -206,10 +255,8 @@ class ScheduleLogic
         }
         unset($seg);
 
-        // Sort final result by start time
-        usort($finalSegments, function ($a, $b) {
-            return strcmp($a['start_time'], $b['start_time']);
-        });
+        // Sort final result chronologically
+        usort($finalSegments, [self::class, 'compareEventsChronologically']);
 
         return $finalSegments;
     }
@@ -470,13 +517,7 @@ class ScheduleLogic
             }
         }
 
-        usort($consolidated, function ($a, $b) {
-            $cmp = strcmp($a['start_time'], $b['start_time']);
-            if ($cmp !== 0) {
-                return $cmp;
-            }
-            return strcmp($a['end_time'], $b['end_time']);
-        });
+        usort($consolidated, [self::class, 'compareEventsChronologically']);
 
         return array_values($consolidated);
     }
@@ -573,25 +614,34 @@ class ScheduleLogic
     public static function fillGaps(array $events, string $dateStr)
     {
         $tz = new DateTimeZone('America/New_York');
+        $tzUtc = new DateTimeZone('UTC');
         $dayStart = new DateTime("$dateStr 00:00:00", $tz);
-        $dayEnd = new DateTime("$dateStr 23:59:59", $tz);
-        // Actually, better to use 00:00:00 next day for calculation, then format.
         $dayEndCalc = clone $dayStart;
         $dayEndCalc->modify('+1 day');
 
-        // Sort by start time
-        usort($events, function ($a, $b) {
-            return strcmp($a['start_time'], $b['start_time']);
-        });
+        $dayStartUtc = (clone $dayStart)->setTimezone($tzUtc);
+        $dayEndUtc = (clone $dayEndCalc)->setTimezone($tzUtc);
+
+        // Exclude events that do not strictly overlap [$dayStartUtc, $dayEndUtc)
+        $events = array_values(array_filter($events, function ($ev) use ($dayStartUtc, $dayEndUtc, $tzUtc) {
+            if (empty($ev['start_time']) || empty($ev['end_time'])) {
+                return false;
+            }
+            $evStart = new DateTime($ev['start_time'], $tzUtc);
+            $evEnd = new DateTime($ev['end_time'], $tzUtc);
+            return $evEnd > $dayStartUtc && $evStart < $dayEndUtc;
+        }));
+
+        // Sort chronologically
+        usort($events, [self::class, 'compareEventsChronologically']);
 
         $filled = [];
-        $cursor = clone $dayStart;
-        $cursor->setTimezone(new DateTimeZone('UTC')); // Work in UTC for comparison with events
+        $cursor = clone $dayStartUtc;
 
         foreach ($events as $ev) {
             // Let's assume input is UTC strings.
-            $evStart = new DateTime($ev['start_time'], new DateTimeZone('UTC'));
-            $evEnd = new DateTime($ev['end_time'], new DateTimeZone('UTC'));
+            $evStart = new DateTime($ev['start_time'], $tzUtc);
+            $evEnd = new DateTime($ev['end_time'], $tzUtc);
 
             // Gap?
             if ($evStart > $cursor) {
@@ -616,10 +666,6 @@ class ScheduleLogic
         }
 
         // Final gap
-        // We need to compare cursor (UTC) with dayEnd (Local converted to UTC)
-        $dayEndUtc = clone $dayEndCalc;
-        $dayEndUtc->setTimezone(new DateTimeZone('UTC'));
-
         if ($cursor < $dayEndUtc) {
             $filled[] = [
                 'id' => 'default_' . $cursor->getTimestamp(),
@@ -631,6 +677,8 @@ class ScheduleLogic
                 'filename_original' => 'Auto DJ'
             ];
         }
+
+        usort($filled, [self::class, 'compareEventsChronologically']);
 
         return $filled;
     }

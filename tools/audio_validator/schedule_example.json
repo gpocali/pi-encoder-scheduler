@@ -1,0 +1,35 @@
+{
+  "timezone": "America/New_York",
+  "shows": [
+    {
+      "name": "Morning Wake Up Call",
+      "host": "WRHU News Team",
+      "tag": "WRHU",
+      "days": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+      "start": "07:00",
+      "end": "09:00",
+      "aliases": ["MWUC", "Morning Wake-Up Call"],
+      "type": "talk"
+    },
+    {
+      "name": "Hofstra Pride Basketball",
+      "host": "WRHU Sports",
+      "tag": "WRHU",
+      "days": ["Sat"],
+      "start": "14:00",
+      "end": "16:30",
+      "aliases": ["Hofstra Men's Basketball", "Hofstra Women's Basketball", "Pride Basketball"],
+      "type": "sports"
+    },
+    {
+      "name": "New York Islanders Hockey",
+      "host": "WRHU Sports",
+      "tag": "WRHU",
+      "days": ["Sat"],
+      "start": "19:00",
+      "end": "22:30",
+      "aliases": ["Islanders", "NY Islanders", "Isles"],
+      "type": "sports"
+    }
+  ]
+}

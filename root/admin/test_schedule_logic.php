@@ -380,6 +380,167 @@ runConsolidationTest(
     }
 );
 
+function runFillGapsTest(string $name, array $events, string $dateStr, callable $assertFn)
+{
+    global $passCount, $failCount;
+    echo "Running Test: $name\n";
+    $filled = ScheduleLogic::fillGaps($events, $dateStr);
+
+    foreach ($filled as $item) {
+        $type = $item['type'] ?? 'event';
+        $prio = $item['priority'] ?? 0;
+        echo "  [{$type} prio={$prio}] {$item['start_time']} - {$item['end_time']} ({$item['event_name']})\n";
+    }
+
+    $err = $assertFn($filled);
+    if ($err === null) {
+        $passCount++;
+        echo "PASS\n";
+    } else {
+        $failCount++;
+        echo "FAIL: $err\n";
+    }
+    echo "------------------------------------------------\n";
+}
+
+// FillGaps 1: Unsorted events input -> strictly sorted chronologically with default gaps
+runFillGapsTest(
+    'FillGaps: Unsorted input sorted chronologically with gaps',
+    [
+        ['id' => 2, 'event_name' => 'Afternoon Show', 'priority' => 0, 'start_time' => '2025-01-15 19:00:00', 'end_time' => '2025-01-15 21:00:00'],
+        ['id' => 1, 'event_name' => 'Morning Show', 'priority' => 0, 'start_time' => '2025-01-15 13:00:00', 'end_time' => '2025-01-15 15:00:00'],
+    ],
+    '2025-01-15',
+    function (array $filled): ?string {
+        $expected = [
+            ['default_gap', '2025-01-15 05:00:00', '2025-01-15 13:00:00', 'Default - Unscheduled'],
+            ['event',       '2025-01-15 13:00:00', '2025-01-15 15:00:00', 'Morning Show'],
+            ['default_gap', '2025-01-15 15:00:00', '2025-01-15 19:00:00', 'Default - Unscheduled'],
+            ['event',       '2025-01-15 19:00:00', '2025-01-15 21:00:00', 'Afternoon Show'],
+            ['default_gap', '2025-01-15 21:00:00', '2025-01-16 05:00:00', 'Default - Unscheduled'],
+        ];
+        if (count($filled) !== count($expected)) {
+            return 'Expected ' . count($expected) . ' items, got ' . count($filled);
+        }
+        foreach ($expected as $idx => $exp) {
+            $actualType = $filled[$idx]['type'] ?? 'event';
+            if (
+                $actualType !== $exp[0] ||
+                $filled[$idx]['start_time'] !== $exp[1] ||
+                $filled[$idx]['end_time'] !== $exp[2] ||
+                $filled[$idx]['event_name'] !== $exp[3]
+            ) {
+                return "Mismatch at index $idx";
+            }
+        }
+        return null;
+    }
+);
+
+// FillGaps 2: Equal-start_time tie-breaking -> end_time ASC, priority DESC, event_name ASC
+runFillGapsTest(
+    'FillGaps: Equal start_time tie-breaking',
+    [
+        ['id' => 1, 'event_name' => 'Longer Show', 'priority' => 3, 'start_time' => '2025-01-15 15:00:00', 'end_time' => '2025-01-15 18:00:00'],
+        ['id' => 2, 'event_name' => 'Zulu Low', 'priority' => 1, 'start_time' => '2025-01-15 15:00:00', 'end_time' => '2025-01-15 17:00:00'],
+        ['id' => 3, 'event_name' => 'Bravo Normal', 'priority' => 0, 'start_time' => '2025-01-15 15:00:00', 'end_time' => '2025-01-15 17:00:00'],
+        ['id' => 4, 'event_name' => 'Alpha Normal', 'priority' => 0, 'start_time' => '2025-01-15 15:00:00', 'end_time' => '2025-01-15 17:00:00'],
+    ],
+    '2025-01-15',
+    function (array $filled): ?string {
+        $eventNames = array_values(array_map(
+            fn($e) => $e['event_name'],
+            array_filter($filled, fn($e) => ($e['type'] ?? 'event') !== 'default_gap')
+        ));
+        $expectedOrder = ['Zulu Low', 'Alpha Normal', 'Bravo Normal', 'Longer Show'];
+        if ($eventNames !== $expectedOrder) {
+            return 'Unexpected order: ' . implode(' -> ', $eventNames);
+        }
+        return null;
+    }
+);
+
+// FillGaps 3: Boundary exclusion (prev-day ending at 00:00 local, next-day starting at 00:00 local)
+runFillGapsTest(
+    'FillGaps: Boundary exclusion at local midnight',
+    [
+        ['id' => 1, 'event_name' => 'Prev Day Ends Midnight', 'priority' => 0, 'start_time' => '2025-01-15 03:00:00', 'end_time' => '2025-01-15 05:00:00'],
+        ['id' => 2, 'event_name' => 'Day Show', 'priority' => 0, 'start_time' => '2025-01-15 15:00:00', 'end_time' => '2025-01-15 16:00:00'],
+        ['id' => 3, 'event_name' => 'Next Day Starts Midnight', 'priority' => 0, 'start_time' => '2025-01-16 05:00:00', 'end_time' => '2025-01-16 07:00:00'],
+    ],
+    '2025-01-15',
+    function (array $filled): ?string {
+        $names = array_map(fn($e) => $e['event_name'], $filled);
+        if (in_array('Prev Day Ends Midnight', $names, true)) {
+            return 'Previous day midnight-ending event should be excluded';
+        }
+        if (in_array('Next Day Starts Midnight', $names, true)) {
+            return 'Next day midnight-starting event should be excluded';
+        }
+        if (count($filled) !== 3 || $filled[0]['start_time'] !== '2025-01-15 05:00:00' || $filled[1]['event_name'] !== 'Day Show' || $filled[2]['end_time'] !== '2025-01-16 05:00:00') {
+            return 'Unexpected filled schedule around day boundaries';
+        }
+        return null;
+    }
+);
+
+// FillGaps 4: Overnight event starting previous day and ending past local 00:00:00
+runFillGapsTest(
+    'FillGaps: Overnight event retained first with gap starting at its end',
+    [
+        ['id' => 1, 'event_name' => 'Overnight Show', 'priority' => 0, 'start_time' => '2025-01-15 04:00:00', 'end_time' => '2025-01-15 06:00:00'],
+        ['id' => 2, 'event_name' => 'Morning Show', 'priority' => 0, 'start_time' => '2025-01-15 13:00:00', 'end_time' => '2025-01-15 14:00:00'],
+    ],
+    '2025-01-15',
+    function (array $filled): ?string {
+        if (count($filled) !== 4) {
+            return 'Expected 4 items, got ' . count($filled);
+        }
+        if ($filled[0]['event_name'] !== 'Overnight Show') {
+            return 'Expected Overnight Show first';
+        }
+        if (($filled[1]['type'] ?? '') !== 'default_gap' || $filled[1]['start_time'] !== '2025-01-15 06:00:00' || $filled[1]['end_time'] !== '2025-01-15 13:00:00') {
+            return 'First gap should start at Overnight Show end_time (06:00 UTC)';
+        }
+        if ($filled[2]['event_name'] !== 'Morning Show') {
+            return 'Expected Morning Show third';
+        }
+        return null;
+    }
+);
+
+// FillGaps 5: Full pipeline (resolveSchedule -> deduplicateSegments -> fillGaps) monotonic UTC start_time
+echo "Running Test: Full pipeline chronological ordering (resolveSchedule -> deduplicateSegments -> fillGaps)\n";
+$pipelineInput = [
+    ['id' => 301, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Evening Show', 'priority' => 1, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 01:00:00'],
+    ['id' => 301, 'tag_id' => 2, 'tag_name' => 'HAWC', 'event_name' => 'Evening Show', 'priority' => 1, 'start_time' => '2025-01-15 22:00:00', 'end_time' => '2025-01-16 01:00:00'],
+    ['id' => 302, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Preempting Special', 'priority' => 3, 'start_time' => '2025-01-15 23:00:00', 'end_time' => '2025-01-16 00:00:00'],
+    ['id' => 303, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Midday Split', 'priority' => 0, 'start_time' => '2025-01-15 14:00:00', 'end_time' => '2025-01-15 18:00:00'],
+    ['id' => 304, 'tag_id' => 1, 'tag_name' => 'WRHU', 'event_name' => 'Midday High', 'priority' => 3, 'start_time' => '2025-01-15 15:00:00', 'end_time' => '2025-01-15 16:00:00'],
+];
+$pipelineResolved = ScheduleLogic::resolveSchedule($pipelineInput, $testTagMap);
+$pipelineDeduped = ScheduleLogic::deduplicateSegments($pipelineResolved, $testTagMap);
+$pipelineDay = ScheduleLogic::fillGaps($pipelineDeduped, '2025-01-15');
+$pipelineOk = !empty($pipelineDay);
+$prevTs = null;
+foreach ($pipelineDay as $item) {
+    $ts = strtotime($item['start_time'] . ' UTC');
+    echo "  {$item['start_time']} - {$item['end_time']} ({$item['event_name']})\n";
+    if ($prevTs !== null && $ts < $prevTs) {
+        $pipelineOk = false;
+        echo "  OUT OF ORDER: {$item['start_time']} < previous\n";
+    }
+    $prevTs = $ts;
+}
+if ($pipelineOk) {
+    $passCount++;
+    echo "PASS\n";
+} else {
+    $failCount++;
+    echo "FAIL: Pipeline output not monotonically non-decreasing\n";
+}
+echo "------------------------------------------------\n";
+
 echo "Summary: $passCount passed, $failCount failed\n";
 if ($failCount > 0) {
     exit(1);

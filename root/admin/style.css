@@ -593,7 +593,8 @@ nav.pagination,
     transition: all 0.2s;
 }
 
-.tag-toggle.active {
+.tag-toggle.active,
+.tag-toggle:has(input:checked) {
     background: var(--accent-color);
     color: #000;
     border-color: var(--accent-color);

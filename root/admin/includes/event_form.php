@@ -206,7 +206,7 @@
             style="display:none; margin-bottom:15px; padding:15px; background:#222; border-radius:4px;">
             <h3>Upload New Asset</h3>
             <input type="file" id="modalAssetFile" style="margin-bottom:10px;">
-            <button type="button" class="btn btn-sm" onclick="uploadAssetInModal()">Upload & Select</button>
+            <button type="button" class="btn btn-sm" onclick="uploadAssetInModal(this)">Upload & Select</button>
         </div>
 
         <div id="assetModalList"

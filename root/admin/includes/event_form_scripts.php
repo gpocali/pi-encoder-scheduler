@@ -29,6 +29,12 @@
         document.getElementById('assetSelectionModal').style.display = 'none';
     }
 
+    function getSelectedEventTagIds() {
+        return Array.from(document.querySelectorAll('#eventTagInputs input[name="tag_ids[]"]'))
+            .map(input => String(input.value))
+            .filter(Boolean);
+    }
+
     function filterAssetModal() {
         const search = document.getElementById('assetModalSearch').value.toLowerCase();
         const tagFilter = document.getElementById('assetModalTagFilter').value;
@@ -36,11 +42,11 @@
         list.innerHTML = '';
 
         // Get selected tags from main form
-        const selectedTags = Array.from(document.querySelectorAll('input[name="tag_ids[]"]:checked')).map(cb => cb.value);
+        const selectedTags = getSelectedEventTagIds();
 
         assets.forEach(asset => {
             const name = (asset.display_name || asset.filename_original).toLowerCase();
-            const assetTags = asset.tag_ids ? asset.tag_ids.split(',') : [];
+            const assetTags = asset.tag_ids ? String(asset.tag_ids).split(',').map(s => s.trim()).filter(Boolean) : [];
 
             let matchesSearch = name.includes(search);
             let matchesTag = true;
@@ -74,9 +80,10 @@
 
                 // Thumbnail
                 let thumb = '';
-                if (asset.mime_type.includes('image')) {
+                const mimeType = asset.mime_type || '';
+                if (mimeType.includes('image')) {
                     thumb = `<img src="serve_asset.php?id=${asset.id}" style="width:100%; aspect-ratio:16/9; object-fit:cover; margin-bottom:5px;">`;
-                } else if (asset.mime_type.includes('video')) {
+                } else if (mimeType.includes('video')) {
                     thumb = `<div style="width:100%; aspect-ratio:16/9; background:#000; display:flex; align-items:center; justify-content:center; margin-bottom:5px;"><span style="font-size:20px;">▶</span></div>`;
                 }
 
@@ -94,22 +101,31 @@
         });
     }
 
-    function selectAsset(id, name) {
-        document.getElementById('selected_asset_id').value = id;
-        document.getElementById('selected_asset_name').value = name;
-        closeAssetModal();
-
-        // Check tags warning
-        const selectedTags = Array.from(document.querySelectorAll('input[name="tag_ids[]"]:checked')).map(cb => cb.value);
-        const asset = assets.find(a => a.id == id);
-        const assetTags = asset.tag_ids ? asset.tag_ids.split(',') : [];
-
-        let match = false;
-        if (selectedTags.length === 0) match = true;
-        selectedTags.forEach(t => { if (assetTags.includes(t)) match = true; });
-
+    function updateAssetTagWarning() {
         const warning = document.getElementById('asset-warning');
-        if (!match && selectedTags.length > 0) {
+        if (!warning) return;
+
+        const selectedId = document.getElementById('selected_asset_id')?.value;
+        if (!selectedId || selectedId === '0') {
+            warning.style.display = 'none';
+            return;
+        }
+
+        const asset = assets.find(a => String(a.id) === String(selectedId));
+        if (!asset) {
+            warning.style.display = 'none';
+            return;
+        }
+
+        const selectedTags = getSelectedEventTagIds();
+        const assetTags = asset.tag_ids ? String(asset.tag_ids).split(',').map(s => s.trim()).filter(Boolean) : [];
+
+        let match = selectedTags.length === 0;
+        if (!match) {
+            selectedTags.forEach(t => { if (assetTags.includes(t)) match = true; });
+        }
+
+        if (!match) {
             warning.style.display = 'block';
             warning.innerText = "Warning: Selected asset does not share any tags with this event.";
         } else {
@@ -117,12 +133,19 @@
         }
     }
 
+    function selectAsset(id, name) {
+        document.getElementById('selected_asset_id').value = id;
+        document.getElementById('selected_asset_name').value = name;
+        closeAssetModal();
+        updateAssetTagWarning();
+    }
+
     function toggleAssetModalUpload() {
         const div = document.getElementById('assetModalUpload');
         div.style.display = div.style.display === 'none' ? 'block' : 'none';
     }
 
-    function uploadAssetInModal() {
+    function uploadAssetInModal(btn) {
         const fileInput = document.getElementById('modalAssetFile');
         const file = fileInput.files[0];
         if (!file) return;
@@ -132,12 +155,15 @@
         formData.append('asset', file);
 
         // Add selected tags to upload
-        const selectedTags = Array.from(document.querySelectorAll('input[name="tag_ids[]"]:checked')).map(cb => cb.value);
+        const selectedTags = getSelectedEventTagIds();
         selectedTags.forEach(t => formData.append('tag_ids[]', t));
 
-        const btn = event.target;
-        btn.disabled = true;
-        btn.innerText = 'Uploading...';
+        btn = btn || document.querySelector('#assetModalUpload button');
+        const originalLabel = btn ? btn.innerText : 'Upload & Select';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerText = 'Uploading...';
+        }
 
         fetch('api_upload.php', {
             method: 'POST',
@@ -145,27 +171,33 @@
         })
             .then(response => response.json())
             .then(data => {
-                btn.disabled = false;
-                btn.innerText = 'Upload';
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerText = originalLabel;
+                }
                 if (data.success) {
-                    // Add to 'assets' array manually.
-                    assets.unshift({
-                        id: data.asset.id,
-                        filename_original: data.asset.filename_original,
-                        display_name: data.asset.display_name,
-                        mime_type: data.asset.mime_type,
+                    const uploadedAsset = data.asset || {
+                        id: data.asset_id,
+                        filename_original: file.name,
+                        display_name: file.name,
+                        mime_type: file.type || '',
                         tag_ids: selectedTags.join(',')
-                    });
+                    };
+                    // Add to 'assets' array manually.
+                    assets.unshift(uploadedAsset);
+                    fileInput.value = '';
                     filterAssetModal();
                     toggleAssetModalUpload();
-                    selectAsset(data.asset.id, data.asset.display_name || data.asset.filename_original);
+                    selectAsset(uploadedAsset.id, uploadedAsset.display_name || uploadedAsset.filename_original);
                 } else {
-                    alert('Upload failed: ' + (data.errors ? data.errors.join(', ') : 'Unknown error'));
+                    alert('Upload failed: ' + (data.error || (data.errors ? data.errors.join(', ') : 'Unknown error')));
                 }
             })
             .catch(err => {
-                btn.disabled = false;
-                btn.innerText = 'Upload';
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerText = originalLabel;
+                }
                 alert('Upload error.');
                 console.error(err);
             });
@@ -185,6 +217,7 @@
             btn.style.fontWeight = 'normal';
         }
         updateEventHiddenInputs();
+        updateAssetTagWarning();
     }
 
     function updateEventHiddenInputs() {

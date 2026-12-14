@@ -102,7 +102,7 @@ $user_id_nav = $_SESSION['user_id'] ?? 0;
                     // Ensure tags are available
                     if (!isset($tags)) {
                         require_once '../db_connect.php'; // Ensure DB connection
-                        if ($user_role === 'admin' || $user_role === 'user') {
+                        if (has_role(['admin', 'user'])) {
                             $stmt = $pdo->query("SELECT id, tag_name FROM tags ORDER BY tag_name");
                             $tags_nav = $stmt->fetchAll(PDO::FETCH_ASSOC);
                         } else {
@@ -136,7 +136,7 @@ $user_id_nav = $_SESSION['user_id'] ?? 0;
                     <p style="color: #aaa;">or click to select</p>
                     <div id="global-file-list" style="margin-top:10px; font-size:0.9em; color:#fff;"></div>
                 </div>
-                <input type="file" name="asset" id="global-file-input" required style="display:none;">
+                <input type="file" name="asset" id="global-file-input" style="display:none;">
             </div>
             <button type="submit" class="btn"
                 style="background:var(--accent-color); color:#000; border:none; padding:10px 20px; border-radius:4px; cursor:pointer; font-weight:bold;">
@@ -251,10 +251,18 @@ $user_id_nav = $_SESSION['user_id'] ?? 0;
     }
 
     function loadLastTags() {
-        const lastTags = JSON.parse(localStorage.getItem('lastUploadTags') || '[]');
+        let lastTags = [];
+        try {
+            const parsed = JSON.parse(localStorage.getItem('lastUploadTags') || '[]');
+            if (Array.isArray(parsed)) {
+                lastTags = parsed.map(String);
+            }
+        } catch (e) {
+            lastTags = [];
+        }
         const buttons = document.querySelectorAll('#globalTagButtons .tag-btn');
         buttons.forEach(btn => {
-            if (lastTags.includes(btn.dataset.id)) {
+            if (lastTags.includes(String(btn.dataset.id))) {
                 btn.classList.add('active');
             } else {
                 btn.classList.remove('active');
@@ -267,8 +275,17 @@ $user_id_nav = $_SESSION['user_id'] ?? 0;
     // AJAX Upload
     document.getElementById('globalUploadForm').onsubmit = function (e) {
         e.preventDefault();
-        const formData = new FormData(this);
         const statusDiv = document.getElementById('uploadStatus');
+        if (!globalFileInput.files || globalFileInput.files.length === 0) {
+            statusDiv.style.display = 'block';
+            statusDiv.className = 'message error';
+            statusDiv.style.background = 'rgba(207, 102, 121, 0.2)';
+            statusDiv.style.color = 'var(--error-color)';
+            statusDiv.style.border = '1px solid var(--error-color)';
+            statusDiv.innerHTML = '<i class="bi bi-exclamation-triangle"></i> Please select a file to upload.';
+            return;
+        }
+        const formData = new FormData(this);
         statusDiv.style.display = 'block';
         statusDiv.className = 'message';
         statusDiv.style.background = '#444';

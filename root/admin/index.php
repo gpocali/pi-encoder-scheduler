@@ -507,7 +507,7 @@ if ($view == 'list') {
     $end_month = date('Y-m-t', strtotime($filter_date));
 
     $start_utc = (new DateTime($start_month . ' 00:00:00'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-    $end_utc = (new DateTime($end_month . ' 23:59:59'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    $end_utc = (new DateTime($end_month . ' 00:00:00'))->modify('+1 day')->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
 
     $resolved = $repo->getEvents($start_utc, $end_utc, $filter_tag);
 
@@ -543,7 +543,7 @@ if ($view == 'list') {
     $end_week = $dt->format('Y-m-d');
 
     $start_utc = (new DateTime($start_week . ' 00:00:00'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-    $end_utc = (new DateTime($end_week . ' 23:59:59'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    $end_utc = (new DateTime($end_week . ' 00:00:00'))->modify('+1 day')->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
 
     $resolved = $repo->getEvents($start_utc, $end_utc, $filter_tag);
 
@@ -572,7 +572,7 @@ if ($view == 'list') {
 
 } elseif ($view == 'day') {
     $start_utc = (new DateTime($filter_date . ' 00:00:00'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-    $end_utc = (new DateTime($filter_date . ' 23:59:59'))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    $end_utc = (new DateTime($filter_date . ' 00:00:00'))->modify('+1 day')->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
 
     $events = $repo->getEvents($start_utc, $end_utc, $filter_tag);
     $events = ScheduleLogic::fillGaps($events, $filter_date);
@@ -1210,10 +1210,15 @@ if ($view == 'list') {
                 <?php if (empty($events)): ?>
                     <p style="color:#777;">No events scheduled for this day.</p>
                 <?php else: ?>
-                    <?php foreach ($events as $ev):
-                        $start_utc = new DateTime($ev['start_time'], new DateTimeZone('UTC'));
-                        $end_utc = new DateTime($ev['end_time'], new DateTimeZone('UTC'));
-                        $now_utc = new DateTime('now', new DateTimeZone('UTC'));
+                    <?php
+                    $day_tz = new DateTimeZone('America/New_York');
+                    $day_start_local = new DateTime($filter_date . ' 00:00:00', $day_tz);
+                    $next_day_local = (clone $day_start_local)->modify('+1 day');
+                    $tz_utc = new DateTimeZone('UTC');
+                    $now_utc = new DateTime('now', $tz_utc);
+                    foreach ($events as $ev):
+                        $start_utc = new DateTime($ev['start_time'], $tz_utc);
+                        $end_utc = new DateTime($ev['end_time'], $tz_utc);
 
                         $status_class = 'status-future';
                         $status_label = '';
@@ -1225,8 +1230,10 @@ if ($view == 'list') {
                             $status_label = '<span class="badge badge-live" style="margin-left:10px; font-size:0.7em;">LIVE</span>';
                         }
 
-                        $start = $start_utc->setTimezone(new DateTimeZone('America/New_York'))->format('g:i A');
-                        $end = $end_utc->setTimezone(new DateTimeZone('America/New_York'))->format('g:i A');
+                        $start_local = (clone $start_utc)->setTimezone($day_tz);
+                        $end_local = (clone $end_utc)->setTimezone($day_tz);
+                        $start = ($start_local < $day_start_local) ? $start_local->format('M j, g:i A') : $start_local->format('g:i A');
+                        $end = ($end_local > $next_day_local) ? $end_local->format('M j, g:i A') : $end_local->format('g:i A');
 
                         $is_gap = isset($ev['type']) && $ev['type'] == 'default_gap';
                         if ($is_gap) {
@@ -1251,8 +1258,6 @@ if ($view == 'list') {
                                 $ev_tags_array = getEventTagNames($ev, $pdo, $tag_names_by_id);
                                 $ev_tag_names = implode(', ', $ev_tags_array);
                                 $ev_tags_data = implode(',', $ev_tags_array);
-                                $start_local = (clone $start_utc)->setTimezone(new DateTimeZone('America/New_York'));
-                                $end_local = (clone $end_utc)->setTimezone(new DateTimeZone('America/New_York'));
                                 $start_display_str = $start_local->format('D, M j, Y g:i A');
                                 $end_display_str = $end_local->format('g:i A');
                                 ?>
