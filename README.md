@@ -10,7 +10,7 @@ A PHP/MySQL-based graphic scheduler for radio station automation. Designed for W
 - **Tag-based Routing**: Events are routed to specific output channels (tags)
 - **Priority System**: Higher priority events preempt lower priority ones
 - **Schedule Conflict Resolution**: Automatic handling of overlapping events based on priority
-- **Public Read-Only Schedule**: Unauthenticated Day, Week, and Month schedule views at `/schedule` (`/schedule.php`) with channel filtering and read-only event details (including optional descriptions)
+- **Public Read-Only Schedule**: Unauthenticated Day, Week, and Month schedule views served as the default landing page at `/` (as well as `/schedule` and `/schedule.php`) with channel filtering, read-only event details (including optional descriptions), and an Admin Login link to `/login.php`
 
 ### User Management
 - **Role-based Access Control**:
@@ -231,7 +231,7 @@ The `Event-Refactor` branch contains experimental features that were being devel
 ## Usage
 
 ### Public Schedule (Read-Only)
-- Visit `/schedule` (or `/schedule.php`) without logging in to browse **Day**, **Week**, and **Month** views, filter by output channel (`tag_id`) or date, see what is currently live, and inspect read-only show details.
+- Visit `/` (or `/schedule` / `/schedule.php`) without logging in to browse **Day**, **Week**, and **Month** views, filter by output channel (`tag_id`) or date, see what is currently live, and inspect read-only show details. Use the **Admin Login** button (`/login.php`) to sign in to the Admin Dashboard (`/index.php`).
 
 ### Creating an Event
 1. Log in as admin or user

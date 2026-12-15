@@ -1,4 +1,14 @@
 <?php
+$request_method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+$request_path = isset($_SERVER['REQUEST_URI'])
+    ? parse_url((string) $_SERVER['REQUEST_URI'], PHP_URL_PATH)
+    : null;
+if (PHP_SAPI !== 'cli' && ($request_method === 'GET' || $request_method === 'HEAD') && $request_path === '/') {
+    $qs = (string) ($_SERVER['QUERY_STRING'] ?? '');
+    header('Location: schedule.php' . ($qs !== '' ? '?' . $qs : ''));
+    exit;
+}
+
 require_once 'auth.php';
 require_once '../db_connect.php';
 require_once 'ScheduleLogic.php';

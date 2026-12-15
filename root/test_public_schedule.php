@@ -320,6 +320,36 @@ if ($scheduleSrc !== false) {
     assertTrueValue(strpos($scheduleSrc, 'public-day-event-description') !== false, 'schedule.php renders day view descriptions');
 }
 
+// 9. Default landing page routing assertions (nginx_default.conf + index.php fallback)
+$nginxConf = file_get_contents(__DIR__ . '/../nginx_default.conf');
+assertTrueValue($nginxConf !== false, 'nginx_default.conf exists and is readable');
+if ($nginxConf !== false) {
+    assertTrueValue(
+        strpos($nginxConf, 'index schedule.php index.php phpinfo.php index.html;') !== false,
+        'nginx_default.conf sets schedule.php as default directory index on public HTTPS server'
+    );
+    assertTrueValue(
+        strpos($nginxConf, 'try_files $uri $uri/ /schedule.php?$query_string;') !== false,
+        'nginx_default.conf routes fallback / requests to schedule.php'
+    );
+    assertTrueValue(
+        strpos($nginxConf, 'index index.php index.html index.htm;') !== false,
+        'nginx_default.conf leaves Tailscale /myadmin/ index directive untouched'
+    );
+}
+
+$adminIndexSrc = file_get_contents(__DIR__ . '/admin/index.php');
+assertTrueValue($adminIndexSrc !== false, 'admin/index.php exists and is readable');
+if ($adminIndexSrc !== false) {
+    $posRedirect = strpos($adminIndexSrc, "header('Location: schedule.php'");
+    $posAuth = strpos($adminIndexSrc, "require_once 'auth.php';");
+    assertTrueValue($posRedirect !== false, 'admin/index.php includes root / fallback redirect to schedule.php');
+    assertTrueValue($posAuth !== false, 'admin/index.php still enforces auth.php');
+    if ($posRedirect !== false && $posAuth !== false) {
+        assertTrueValue($posRedirect < $posAuth, 'admin/index.php root / redirect runs before auth.php');
+    }
+}
+
 echo "Summary: $passCount passed, $failCount failed\n";
 if ($failCount > 0) {
     exit(1);
