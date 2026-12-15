@@ -1,6 +1,7 @@
 <?php
 require_once 'auth.php';
 require_once '../db_connect.php';
+require_once __DIR__ . '/includes/AssetUsageHelper.php';
 $user_id = $_SESSION['user_id'];
 $is_admin = is_admin();
 $is_full_user = has_role('user');
@@ -105,17 +106,19 @@ if (!empty($asset_ids)) {
 
     // 1. Single Events (future or active)
     // "occur now or in the future" => end_time >= NOW()
-    $sql_single = "SELECT asset_id, event_name, start_time 
+    $sql_single = "SELECT id, asset_id, event_name, start_time, end_time 
                    FROM events 
                    WHERE asset_id IN ($in_ids) 
-                   AND end_time >= NOW()";
+                   AND end_time >= NOW()
+                   ORDER BY start_time ASC, id ASC";
 
     // 2. Recurring Events (active series)
     // "occur now or in the future" => end_date IS NULL OR end_date >= CURDATE()
-    $sql_recur = "SELECT asset_id, event_name, start_time 
+    $sql_recur = "SELECT id, asset_id, event_name, start_time, recurrence_type, recurrence_days, start_date, end_date 
                   FROM recurring_events 
                   WHERE asset_id IN ($in_ids) 
-                  AND (end_date IS NULL OR (end_date >= CURDATE() AND end_date >= start_date))";
+                  AND (end_date IS NULL OR (end_date >= CURDATE() AND end_date >= start_date))
+                  ORDER BY event_name ASC, id ASC";
 
     $stmt_single = $pdo->prepare($sql_single);
     $stmt_single->execute($asset_ids);
@@ -126,11 +129,22 @@ if (!empty($asset_ids)) {
     $recur_events = $stmt_recur->fetchAll(PDO::FETCH_ASSOC);
 
     // Group by asset_id
+    $single_by_asset = [];
     foreach ($single_events as $ev) {
-        $asset_events[$ev['asset_id']][] = $ev['event_name'] . " (Single)";
+        $single_by_asset[(int) $ev['asset_id']][] = $ev;
     }
+
+    $recur_by_asset = [];
     foreach ($recur_events as $ev) {
-        $asset_events[$ev['asset_id']][] = $ev['event_name'] . " (Recurring)";
+        $recur_by_asset[(int) $ev['asset_id']][] = $ev;
+    }
+
+    foreach ($asset_ids as $aid) {
+        $aid = (int) $aid;
+        $asset_events[$aid] = AssetUsageHelper::normalizeEvents(
+            $recur_by_asset[$aid] ?? [],
+            $single_by_asset[$aid] ?? []
+        );
     }
 }
 
@@ -279,18 +293,20 @@ if (!function_exists('formatBytes')) {
         </div>
 
 
-        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 20px;">
-            <?php foreach ($assets as $asset): 
-                $my_events = $asset_events[$asset['id']] ?? [];
+        <div class="asset-grid">
+            <?php foreach ($assets as $asset):
+                $my_events = $asset_events[(int) $asset['id']] ?? [];
                 $has_future_events = !empty($my_events);
                 $is_default = !empty($asset['default_for_tags']);
-                $events_list_str = implode(', ', $my_events);
-                
+                $condensed = AssetUsageHelper::condenseForCard($my_events);
+                $events_search_str = AssetUsageHelper::buildSearchText($my_events);
+                $asset_display_title = (string) ($asset['display_name'] ?? $asset['filename_original']);
+
                 $is_protected = $has_future_events || $is_default;
-                $protection_reasons = [];
-                if ($is_default) $protection_reasons[] = "Default Asset (" . $asset['default_for_tags'] . ")";
-                if ($has_future_events) $protection_reasons[] = "Assigned to " . $events_list_str;
-                $protection_tooltip = "Cannot delete: " . implode('; ', $protection_reasons);
+                $protection_tooltip = AssetUsageHelper::buildProtectionTooltip(
+                    $asset['default_for_tags'] ?? null,
+                    $my_events
+                );
 
                 // Fetch tags for this asset (moved up for data attribute)
                 $stmt_at = $pdo->prepare("SELECT t.tag_name FROM asset_tags at JOIN tags t ON at.asset_id = ? AND at.tag_id = t.id");
@@ -298,11 +314,10 @@ if (!function_exists('formatBytes')) {
                 $at_names = $stmt_at->fetchAll(PDO::FETCH_COLUMN);
                 $tag_display = empty($at_names) ? 'None' : implode(', ', $at_names);
                 ?>
-                <div class="card asset-card"
-                    data-name="<?php echo htmlspecialchars(strtolower($asset['display_name'] ?? $asset['filename_original'])); ?>"
+                <article class="card asset-card"
+                    data-name="<?php echo htmlspecialchars(strtolower($asset_display_title)); ?>"
                     data-tags="<?php echo htmlspecialchars(strtolower($tag_display)); ?>"
-                    data-events="<?php echo htmlspecialchars(strtolower($events_list_str)); ?>"
-                    style="padding: 1em; margin-bottom: 0; display: flex; flex-direction: column; height: 100%; box-sizing: border-box;">
+                    data-events="<?php echo htmlspecialchars(strtolower($events_search_str)); ?>">
                     <?php
                     $version_param = !empty($asset['md5_hash']) ? '&v=' . urlencode($asset['md5_hash']) : '';
                     $file_url = 'serve_asset.php?id=' . $asset['id'] . $version_param;
@@ -312,7 +327,9 @@ if (!function_exists('formatBytes')) {
                     <div onclick="showPreview('<?php echo htmlspecialchars($file_url, ENT_QUOTES); ?>', '<?php echo htmlspecialchars($asset['mime_type'], ENT_QUOTES); ?>')"
                         style="aspect-ratio: 16/9; width: 100%; background: #000; display: flex; align-items: center; justify-content: center; margin-bottom: 10px; overflow: hidden; border-radius: 4px; cursor: pointer;">
                         <?php if ($is_image): ?>
-                            <img src="<?php echo htmlspecialchars($file_url, ENT_QUOTES); ?>" style="width: 100%; height: 100%; object-fit: cover;">
+                            <img src="<?php echo htmlspecialchars($file_url, ENT_QUOTES); ?>"
+                                alt="<?php echo htmlspecialchars($asset_display_title, ENT_QUOTES); ?>"
+                                style="width: 100%; height: 100%; object-fit: cover;">
                         <?php elseif ($is_video): ?>
                             <video src="<?php echo htmlspecialchars($file_url, ENT_QUOTES); ?>" style="width: 100%; height: 100%; object-fit: cover;"></video>
                         <?php else: ?>
@@ -327,16 +344,32 @@ if (!function_exists('formatBytes')) {
                     <?php endif; ?>
 
                     <div style="font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 5px;"
-                        title="<?php echo htmlspecialchars($asset['display_name'] ?? $asset['filename_original']); ?>">
-                        <?php echo htmlspecialchars($asset['display_name'] ?? $asset['filename_original']); ?>
+                        title="<?php echo htmlspecialchars($asset_display_title); ?>">
+                        <?php echo htmlspecialchars($asset_display_title); ?>
                     </div>
 
                     <div style="font-size: 0.8em; color: #aaa; margin-bottom: 10px;">
                         Size: <?php echo formatBytes($asset['size_bytes']); ?><br>
                         Tags: <?php echo htmlspecialchars($tag_display); ?><br>
                         <?php if ($has_future_events): ?>
-                            <div style="color: var(--warning-color); font-size: 0.9em; margin-top: 4px; line-height: 1.2;">
-                                <strong>In Use:</strong> <?php echo htmlspecialchars($events_list_str); ?>
+                            <div class="asset-card-usage">
+                                <div class="asset-card-usage-header">
+                                    <strong>In Use (<?php echo (int) $condensed['total_count']; ?>):</strong>
+                                </div>
+                                <ul class="asset-card-event-list">
+                                    <?php foreach ($condensed['visible'] as $ev): ?>
+                                        <li class="asset-card-event-item"
+                                            title="<?php echo htmlspecialchars($ev['label'] . ($ev['schedule_summary'] !== '' ? ' — ' . $ev['schedule_summary'] : ''), ENT_QUOTES); ?>">
+                                            <span class="asset-card-event-name"><?php echo htmlspecialchars($ev['event_name']); ?></span>
+                                            <span class="asset-card-event-type asset-card-event-type-<?php echo $ev['type'] === 'recurring' ? 'recurring' : 'single'; ?>"><?php echo $ev['type'] === 'recurring' ? 'Recur' : 'Single'; ?></span>
+                                        </li>
+                                    <?php endforeach; ?>
+                                    <?php if ($condensed['hidden_count'] > 0): ?>
+                                        <li class="asset-card-event-more">
+                                            <a href="edit_asset.php?id=<?php echo (int) $asset['id']; ?>#linked-events">+<?php echo (int) $condensed['hidden_count']; ?> more in Edit<span class="visually-hidden"> for <?php echo htmlspecialchars($asset_display_title); ?></span></a>
+                                        </li>
+                                    <?php endif; ?>
+                                </ul>
                             </div>
                         <?php endif; ?>
                         <?php if ($is_default): ?>
@@ -365,7 +398,7 @@ if (!function_exists('formatBytes')) {
                             </form>
                         <?php endif; ?>
                     </div>
-                </div>
+                </article>
             <?php endforeach; ?>
         </div>
     </div>

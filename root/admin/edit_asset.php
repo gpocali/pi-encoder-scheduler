@@ -2,6 +2,7 @@
 require_once 'auth.php';
 require_once '../db_connect.php';
 require_once __DIR__ . '/includes/AssetReplacer.php';
+require_once __DIR__ . '/includes/AssetUsageHelper.php';
 
 if (!function_exists('formatBytes')) {
     function formatBytes($bytes, $precision = 2)
@@ -70,26 +71,23 @@ if (!$has_permission) {
 
 // Check for protection (Future Events or Default Asset)
 $is_default = !empty($asset['default_for_tags']);
-$protection_reasons = [];
-if ($is_default)
-    $protection_reasons[] = "Default Asset (" . $asset['default_for_tags'] . ")";
 
 // Check events
-$stmt_ev = $pdo->prepare("SELECT event_name FROM events WHERE asset_id = ? AND end_time >= NOW()");
+$stmt_ev = $pdo->prepare("SELECT id, event_name, start_time, end_time FROM events WHERE asset_id = ? AND end_time >= NOW() ORDER BY start_time ASC, id ASC");
 $stmt_ev->execute([$asset_id]);
-$future_events = $stmt_ev->fetchAll(PDO::FETCH_COLUMN);
+$future_event_rows = $stmt_ev->fetchAll(PDO::FETCH_ASSOC);
 
-$stmt_rev = $pdo->prepare("SELECT event_name FROM recurring_events WHERE asset_id = ? AND (end_date IS NULL OR (end_date >= CURDATE() AND end_date >= start_date))");
+$stmt_rev = $pdo->prepare("SELECT id, event_name, start_time, recurrence_type, recurrence_days, start_date, end_date FROM recurring_events WHERE asset_id = ? AND (end_date IS NULL OR (end_date >= CURDATE() AND end_date >= start_date)) ORDER BY event_name ASC, id ASC");
 $stmt_rev->execute([$asset_id]);
-$recur_events = $stmt_rev->fetchAll(PDO::FETCH_COLUMN);
+$recur_event_rows = $stmt_rev->fetchAll(PDO::FETCH_ASSOC);
 
-foreach ($future_events as $ev)
-    $protection_reasons[] = "Assigned to " . $ev . " (Single)";
-foreach ($recur_events as $ev)
-    $protection_reasons[] = "Assigned to " . $ev . " (Recurring)";
-
-$is_protected = !empty($protection_reasons);
-$protection_tooltip = "Cannot delete: " . implode('; ', $protection_reasons);
+$linked_events = AssetUsageHelper::normalizeEvents($recur_event_rows, $future_event_rows);
+$linked_events_count = count($linked_events);
+$is_protected = $is_default || $linked_events_count > 0;
+$protection_tooltip = AssetUsageHelper::buildProtectionTooltip(
+    $asset['default_for_tags'] ?? null,
+    $linked_events
+);
 
 $errors = [];
 $success_message = '';
@@ -239,9 +237,18 @@ $is_video = strpos($current_mime, 'video') !== false;
                     <div class="asset-meta-line"><strong>File Size:</strong> <?php echo htmlspecialchars(formatBytes($asset['size_bytes'] ?? 0)); ?></div>
                     <div class="asset-meta-line"><strong>MIME Type:</strong> <?php echo htmlspecialchars($current_mime !== '' ? $current_mime : 'Unknown'); ?></div>
                     <?php if ($is_protected): ?>
+                        <?php
+                        $linked_summary_parts = [];
+                        if ($is_default) {
+                            $linked_summary_parts[] = 'Default Asset (' . $asset['default_for_tags'] . ')';
+                        }
+                        if ($linked_events_count > 0) {
+                            $linked_summary_parts[] = $linked_events_count . ' active/upcoming ' . ($linked_events_count === 1 ? 'event' : 'events');
+                        }
+                        ?>
                         <div class="asset-usage-note">
                             <strong><i class="bi bi-link-45deg"></i> Currently Linked:</strong>
-                            <?php echo htmlspecialchars(implode('; ', $protection_reasons)); ?>.
+                            <?php echo htmlspecialchars(implode(' · ', $linked_summary_parts)); ?><?php if ($linked_events_count > 0): ?> (<a href="#linked-events">View full list below</a>)<?php endif; ?>.
                             Replacing the file below automatically updates all linked events and defaults without relinking.
                         </div>
                     <?php else: ?>
@@ -302,6 +309,53 @@ $is_video = strpos($current_mime, 'video') !== false;
                 </div>
             </form>
         </div>
+
+        <section id="linked-events" class="card asset-linked-events-card" aria-labelledby="linked-events-heading">
+            <div class="asset-linked-events-header">
+                <h2 id="linked-events-heading">Events Using This Asset</h2>
+                <span class="asset-linked-events-count"><?php echo (int) $linked_events_count; ?></span>
+            </div>
+            <?php if ($linked_events_count > 6): ?>
+                <div class="asset-linked-events-filter">
+                    <label for="linkedEventsFilter" class="visually-hidden">Filter events using this asset</label>
+                    <input type="search" id="linkedEventsFilter" placeholder="Filter linked events by name or schedule...">
+                </div>
+            <?php endif; ?>
+            <?php if ($linked_events_count > 0): ?>
+                <ul class="asset-linked-events-list" id="linkedEventsList">
+                    <?php foreach ($linked_events as $ev): ?>
+                        <li class="asset-linked-event-row"
+                            data-search="<?php echo htmlspecialchars(strtolower($ev['label'] . ' ' . $ev['schedule_summary']), ENT_QUOTES); ?>">
+                            <div class="asset-linked-event-main">
+                                <div class="asset-linked-event-title-row">
+                                    <?php if ($ev['edit_url'] !== ''): ?>
+                                        <a href="<?php echo htmlspecialchars($ev['edit_url'], ENT_QUOTES); ?>"
+                                            class="asset-linked-event-name"><?php echo htmlspecialchars($ev['event_name']); ?></a>
+                                    <?php else: ?>
+                                        <span class="asset-linked-event-name"><?php echo htmlspecialchars($ev['event_name']); ?></span>
+                                    <?php endif; ?>
+                                    <span class="asset-card-event-type asset-card-event-type-<?php echo $ev['type'] === 'recurring' ? 'recurring' : 'single'; ?>">
+                                        <?php echo $ev['type'] === 'recurring' ? 'Recurring' : 'Single'; ?>
+                                    </span>
+                                </div>
+                                <?php if ($ev['schedule_summary'] !== ''): ?>
+                                    <div class="asset-linked-event-schedule"><?php echo htmlspecialchars($ev['schedule_summary']); ?></div>
+                                <?php endif; ?>
+                            </div>
+                            <?php if ($ev['edit_url'] !== ''): ?>
+                                <a href="<?php echo htmlspecialchars($ev['edit_url'], ENT_QUOTES); ?>"
+                                    class="btn btn-sm btn-secondary asset-linked-event-edit">Edit Event<span class="visually-hidden"> <?php echo htmlspecialchars($ev['event_name']); ?></span></a>
+                            <?php endif; ?>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+                <?php if ($linked_events_count > 6): ?>
+                    <p id="linkedEventsNoMatches" class="asset-linked-event-empty" hidden>No matching events found.</p>
+                <?php endif; ?>
+            <?php else: ?>
+                <p class="asset-linked-event-empty">No active or upcoming events currently use this asset.</p>
+            <?php endif; ?>
+        </section>
     </div>
     <script>
         function syncEditAssetTagToggles() {
@@ -421,6 +475,32 @@ $is_video = strpos($current_mime, 'video') !== false;
             });
 
             window.addEventListener('beforeunload', revokeCurrentUrl);
+        })();
+
+        (function () {
+            const filterInput = document.getElementById('linkedEventsFilter');
+            const listEl = document.getElementById('linkedEventsList');
+            const emptyEl = document.getElementById('linkedEventsNoMatches');
+            if (!filterInput || !listEl) return;
+
+            const rows = Array.from(listEl.querySelectorAll('.asset-linked-event-row'));
+            filterInput.addEventListener('input', function () {
+                const query = this.value.trim().toLowerCase();
+                let visibleCount = 0;
+
+                rows.forEach(function (row) {
+                    const haystack = row.getAttribute('data-search') || '';
+                    const matches = query === '' || haystack.includes(query);
+                    row.hidden = !matches;
+                    if (matches) {
+                        visibleCount++;
+                    }
+                });
+
+                if (emptyEl) {
+                    emptyEl.hidden = visibleCount > 0;
+                }
+            });
         })();
     </script>
 </body>
