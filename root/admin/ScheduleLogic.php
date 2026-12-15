@@ -192,6 +192,34 @@ class ScheduleLogic
                         $gapType = 'middle';
                     }
 
+                    $overlappingPlaced = [];
+                    foreach ($placedSegments as $placed) {
+                        $placedName = trim((string) ($placed['event_name'] ?? ''));
+                        if (
+                            $placed['priority'] > $evPrio &&
+                            $placed['start'] < $gap['end'] &&
+                            $placed['end'] > $gap['start'] &&
+                            $placedName !== ''
+                        ) {
+                            $overlappingPlaced[] = $placed;
+                        }
+                    }
+
+                    usort($overlappingPlaced, function ($a, $b) {
+                        if ($a['start'] !== $b['start']) {
+                            return $a['start'] <=> $b['start'];
+                        }
+                        if ($a['priority'] !== $b['priority']) {
+                            return $b['priority'] <=> $a['priority'];
+                        }
+                        return strcasecmp((string) $a['event_name'], (string) $b['event_name']);
+                    });
+
+                    $preemptedBy = self::normalizePreemptedByList(array_map(
+                        fn($pSeg) => $pSeg['event_name'],
+                        $overlappingPlaced
+                    ));
+
                     $record = [
                         'tag_id' => $resolvedTagId,
                         'tag_name' => $resolvedTagName,
@@ -200,6 +228,7 @@ class ScheduleLogic
                         'original_start_time' => $ev['start_time'],
                         'original_end_time' => $ev['end_time'],
                         'type' => $gapType,
+                        'preempted_by' => $preemptedBy,
                     ];
                     $tagPreemptions[] = $record;
                     if ($evKey !== null) {
@@ -231,7 +260,8 @@ class ScheduleLogic
                     $placedSegments[] = [
                         'start' => $cand['start'],
                         'end' => $cand['end'],
-                        'priority' => $evPrio
+                        'priority' => $evPrio,
+                        'event_name' => trim((string) ($ev['event_name'] ?? '')),
                     ];
                 }
             }
@@ -477,6 +507,7 @@ class ScheduleLogic
                         }
                         $p['tag_id'] = $pTagId;
                         $p['tag_name'] = $pTagName;
+                        $p['preempted_by'] = self::normalizePreemptedByList($p['preempted_by'] ?? []);
 
                         if ($pTagId !== null) {
                             $tagIdSet[$pTagId] = true;
@@ -488,6 +519,10 @@ class ScheduleLogic
                         $pKey = ($pTagId !== null ? $pTagId : ($pTagName ?? '')) . '|' . $p['start_time'] . '|' . $p['end_time'];
                         if (!isset($preemptionMap[$pKey])) {
                             $preemptionMap[$pKey] = $p;
+                        } else {
+                            $preemptionMap[$pKey]['preempted_by'] = self::normalizePreemptedByList(
+                                array_merge($preemptionMap[$pKey]['preempted_by'] ?? [], $p['preempted_by'])
+                            );
                         }
                     }
                 }
@@ -531,8 +566,37 @@ class ScheduleLogic
     }
 
     /**
+     * Normalizes a list (or single string) of preempting event names, deduplicating
+     * case-insensitively while preserving order and first-seen casing.
+     *
+     * @param array|string|null $rawNames
+     * @return string[]
+     */
+    private static function normalizePreemptedByList($rawNames): array
+    {
+        if ($rawNames === null || $rawNames === '') {
+            return [];
+        }
+        $items = is_array($rawNames) ? $rawNames : [$rawNames];
+        $seen = [];
+        $result = [];
+        foreach ($items as $item) {
+            $name = trim((string) $item);
+            if ($name === '') {
+                continue;
+            }
+            $key = strtolower($name);
+            if (!isset($seen[$key])) {
+                $seen[$key] = true;
+                $result[] = $name;
+            }
+        }
+        return $result;
+    }
+
+    /**
      * Formats a concise human-readable preemption summary for an event.
-     * Example: "Preempted: 6:15p WRHU"
+     * Example: "Preempted by NY Islanders (6:15p WRHU)"
      */
     public static function formatPreemptionSummary(array $ev, string $timezone = 'America/New_York'): string
     {
@@ -548,12 +612,15 @@ class ScheduleLogic
             if ($startStr === '' || $endStr === '') {
                 continue;
             }
-            $groupKey = $type . '|' . $startStr . '|' . $endStr;
+            $byNames = self::normalizePreemptedByList($p['preempted_by'] ?? []);
+            $byLabel = implode(' & ', $byNames);
+            $groupKey = $type . '|' . $startStr . '|' . $endStr . '|' . strtolower($byLabel);
             if (!isset($groups[$groupKey])) {
                 $groups[$groupKey] = [
                     'type' => $type,
                     'start_time' => $startStr,
                     'end_time' => $endStr,
+                    'by_label' => $byLabel,
                     'tags' => [],
                 ];
             }
@@ -573,12 +640,19 @@ class ScheduleLogic
             if ($cmp !== 0) {
                 return $cmp;
             }
-            return strcmp($a['end_time'], $b['end_time']);
+            $cmpEnd = strcmp($a['end_time'], $b['end_time']);
+            if ($cmpEnd !== 0) {
+                return $cmpEnd;
+            }
+            return strcasecmp((string) $a['by_label'], (string) $b['by_label']);
         });
 
         $tzUtc = new DateTimeZone('UTC');
         $tzLocal = new DateTimeZone($timezone);
-        $parts = [];
+        $byShowBuckets = [];
+        $allSlots = [];
+        $hasNamed = false;
+        $hasUnnamed = false;
 
         foreach ($groupList as $g) {
             $startLocal = (new DateTime($g['start_time'], $tzUtc))->setTimezone($tzLocal);
@@ -594,13 +668,48 @@ class ScheduleLogic
 
             $groupTags = array_keys($g['tags']);
             usort($groupTags, 'strcasecmp');
-            if (!empty($groupTags)) {
-                $parts[] = $timeDesc . ' ' . implode(', ', $groupTags);
+            $slotDesc = !empty($groupTags)
+                ? ($timeDesc . ' ' . implode(', ', $groupTags))
+                : $timeDesc;
+
+            $allSlots[] = $slotDesc;
+            $byLabel = (string) $g['by_label'];
+            if ($byLabel !== '') {
+                $hasNamed = true;
             } else {
-                $parts[] = $timeDesc;
+                $hasUnnamed = true;
             }
+
+            $bucketKey = strtolower($byLabel);
+            if (!isset($byShowBuckets[$bucketKey])) {
+                $byShowBuckets[$bucketKey] = [
+                    'by_label' => $byLabel,
+                    'slots' => [],
+                ];
+            }
+            $byShowBuckets[$bucketKey]['slots'][] = $slotDesc;
         }
 
+        if (!$hasNamed) {
+            return 'Preempted: ' . implode(', ', $allSlots);
+        }
+
+        if (!$hasUnnamed) {
+            $parts = [];
+            foreach ($byShowBuckets as $bucket) {
+                $parts[] = $bucket['by_label'] . ' (' . implode(', ', $bucket['slots']) . ')';
+            }
+            return 'Preempted by ' . implode(', ', $parts);
+        }
+
+        $parts = [];
+        foreach ($byShowBuckets as $bucket) {
+            if ($bucket['by_label'] !== '') {
+                $parts[] = 'by ' . $bucket['by_label'] . ' (' . implode(', ', $bucket['slots']) . ')';
+            } else {
+                $parts[] = implode(', ', $bucket['slots']);
+            }
+        }
         return 'Preempted: ' . implode(', ', $parts);
     }
 

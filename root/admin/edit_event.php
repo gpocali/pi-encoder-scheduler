@@ -135,7 +135,7 @@ $errors = [];
 $updated_code = (string) ($_GET['updated'] ?? '');
 $success_message = '';
 if ($updated_code === 'show') {
-    $success_message = "Show details (name and graphic) updated across active schedules.";
+    $success_message = "Show details (name, description, and graphic) updated across active schedules.";
 } elseif ($updated_code === 'entry') {
     $success_message = "Schedule time entry saved successfully.";
 } elseif ($updated_code === 'deleted') {
@@ -146,6 +146,7 @@ if ($updated_code === 'show') {
 
 // Form state for Show Details card
 $show_name_val = $show_data['show_name'];
+$show_description_val = $show_data['primary_description'];
 $show_asset_id = (int) $show_data['primary_asset_id'];
 
 // Modal dialog state (used to re-open on validation failure)
@@ -161,6 +162,7 @@ $dialog_state = [
     'recur_days' => [],
     'tag_ids' => [],
     'priority' => 0,
+    'description' => $show_data['primary_description'],
 ];
 
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
@@ -168,6 +170,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
     if ($post_action === 'update_show') {
         $show_name_val = trim((string) ($_POST['event_name'] ?? ''));
+        $show_description_db = ShowHelper::normalizeDescription($_POST['description'] ?? null);
+        $show_description_val = $show_description_db ?? '';
         $show_asset_id = (int) ($_POST['existing_asset_id'] ?? 0);
 
         if (!$show_data['can_edit_show']) {
@@ -175,6 +179,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         }
         if ($show_name_val === '') {
             $errors[] = "Show name is required.";
+        }
+        if ($show_description_db !== null && ShowHelper::descriptionLength($show_description_db) > ShowHelper::MAX_DESCRIPTION_LENGTH) {
+            $errors[] = "Description cannot exceed " . ShowHelper::MAX_DESCRIPTION_LENGTH . " characters.";
         }
         if ($show_asset_id <= 0) {
             $errors[] = "Please select a show graphic.";
@@ -195,7 +202,11 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     $show_name_val,
                     $show_asset_id,
                     $allowed_tag_ids,
-                    $is_unrestricted_role
+                    $is_unrestricted_role,
+                    null,
+                    null,
+                    $show_description_db,
+                    true
                 );
                 $pdo->commit();
 
@@ -213,6 +224,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         }
     } elseif ($post_action === 'save_entry') {
         $entry_key = trim((string) ($_POST['entry_key'] ?? ''));
+        $entry_description_db = ShowHelper::normalizeDescription($_POST['description'] ?? null);
         $start_date = trim((string) ($_POST['start_date'] ?? ''));
         $start_time_val = trim((string) ($_POST['start_time'] ?? ''));
         $end_time_val = trim((string) ($_POST['end_time'] ?? ''));
@@ -255,6 +267,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             'recur_days' => $recur_days,
             'tag_ids' => $selected_tag_ids,
             'priority' => $priority,
+            'description' => $entry_description_db ?? '',
         ];
         $reopen_dialog = true;
 
@@ -272,6 +285,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             }
         }
 
+        if ($entry_description_db !== null && ShowHelper::descriptionLength($entry_description_db) > ShowHelper::MAX_DESCRIPTION_LENGTH) {
+            $errors[] = "Description cannot exceed " . ShowHelper::MAX_DESCRIPTION_LENGTH . " characters.";
+        }
         if ($start_date === '' || $start_time_val === '' || $end_time_val === '') {
             $errors[] = "Start date, start time, and end time are required.";
         }
@@ -342,11 +358,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     if ($recurrence !== 'none') {
                         $stmt_new = $pdo->prepare("
                             INSERT INTO recurring_events
-                            (event_name, start_time, duration, start_date, end_date, recurrence_type, recurrence_days, asset_id, priority)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (event_name, description, start_time, duration, start_date, end_date, recurrence_type, recurrence_days, asset_id, priority)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ");
                         $stmt_new->execute([
                             $show_title,
+                            $entry_description_db,
                             $start_time_val,
                             $duration,
                             $start_date,
@@ -364,10 +381,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         }
                     } else {
                         $stmt_one = $pdo->prepare("
-                            INSERT INTO events (event_name, start_time, end_time, asset_id, priority, tag_id)
-                            VALUES (?, ?, ?, ?, ?, ?)
+                            INSERT INTO events (event_name, description, start_time, end_time, asset_id, priority, tag_id)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
                         ");
-                        $stmt_one->execute([$show_title, $start_utc, $end_utc, $entry_asset_id, $priority, $primary_tag]);
+                        $stmt_one->execute([$show_title, $entry_description_db, $start_utc, $end_utc, $entry_asset_id, $priority, $primary_tag]);
                         $new_event_id = (int) $pdo->lastInsertId();
 
                         $stmt_et = $pdo->prepare("INSERT INTO event_tags (event_id, tag_id) VALUES (?, ?)");
@@ -391,10 +408,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         deleteSingleShowEntry($pdo, $target_entry, $today_local);
 
                         $stmt_one = $pdo->prepare("
-                            INSERT INTO events (event_name, start_time, end_time, asset_id, priority, tag_id)
-                            VALUES (?, ?, ?, ?, ?, ?)
+                            INSERT INTO events (event_name, description, start_time, end_time, asset_id, priority, tag_id)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
                         ");
-                        $stmt_one->execute([$show_title, $start_utc, $end_utc, $entry_asset_id, $priority, $primary_tag]);
+                        $stmt_one->execute([$show_title, $entry_description_db, $start_utc, $end_utc, $entry_asset_id, $priority, $primary_tag]);
                         $new_event_id = (int) $pdo->lastInsertId();
 
                         $stmt_et = $pdo->prepare("INSERT INTO event_tags (event_id, tag_id) VALUES (?, ?)");
@@ -408,12 +425,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         if ($plan['mode'] === 'in_place') {
                             $stmt_upd = $pdo->prepare("
                                 UPDATE recurring_events
-                                SET event_name = ?, start_time = ?, duration = ?, start_date = ?, end_date = ?,
+                                SET event_name = ?, description = ?, start_time = ?, duration = ?, start_date = ?, end_date = ?,
                                     recurrence_type = ?, recurrence_days = ?, asset_id = ?, priority = ?
                                 WHERE id = ?
                             ");
                             $stmt_upd->execute([
                                 $show_title,
+                                $entry_description_db,
                                 $start_time_val,
                                 $duration,
                                 $plan['effective_start_date'],
@@ -437,11 +455,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                             $stmt_new = $pdo->prepare("
                                 INSERT INTO recurring_events
-                                (event_name, start_time, duration, start_date, end_date, recurrence_type, recurrence_days, asset_id, priority, parent_event_id)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                (event_name, description, start_time, duration, start_date, end_date, recurrence_type, recurrence_days, asset_id, priority, parent_event_id)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             ");
                             $stmt_new->execute([
                                 $show_title,
+                                $entry_description_db,
                                 $start_time_val,
                                 $duration,
                                 $plan['new_start_date'],
@@ -476,11 +495,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                         $stmt_new = $pdo->prepare("
                             INSERT INTO recurring_events
-                            (event_name, start_time, duration, start_date, end_date, recurrence_type, recurrence_days, asset_id, priority)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (event_name, description, start_time, duration, start_date, end_date, recurrence_type, recurrence_days, asset_id, priority)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ");
                         $stmt_new->execute([
                             $show_title,
+                            $entry_description_db,
                             $start_time_val,
                             $duration,
                             $effective_start_date,
@@ -499,10 +519,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     } else {
                         $stmt_upd = $pdo->prepare("
                             UPDATE events
-                            SET event_name = ?, asset_id = ?, priority = ?, start_time = ?, end_time = ?, tag_id = ?
+                            SET event_name = ?, description = ?, asset_id = ?, priority = ?, start_time = ?, end_time = ?, tag_id = ?
                             WHERE id = ?
                         ");
-                        $stmt_upd->execute([$show_title, $entry_asset_id, $priority, $start_utc, $end_utc, $primary_tag, $event_id]);
+                        $stmt_upd->execute([$show_title, $entry_description_db, $entry_asset_id, $priority, $start_utc, $end_utc, $primary_tag, $event_id]);
 
                         $pdo->prepare("DELETE FROM event_tags WHERE event_id = ?")->execute([$event_id]);
                         $stmt_et = $pdo->prepare("INSERT INTO event_tags (event_id, tag_id) VALUES (?, ?)");
@@ -702,12 +722,18 @@ $status_colors = [
         <div class="card">
             <h2 style="margin-top:0;">Show Details (Shared Across Active Schedules)</h2>
             <p style="color:#aaa; margin-top:-6px; margin-bottom:1.25em; font-size:0.92em;">
-                Updating the show name or graphic applies to all active recurring and upcoming one-off entries with this name while preserving past history.
+                Updating the show name, description, or graphic applies to all active recurring and upcoming one-off entries with this name while preserving past history.
             </p>
 
             <?php if ($show_data['has_mixed_assets']): ?>
                 <div class="message" style="background:rgba(255,165,0,0.12); border:1px solid orange; color:orange;">
                     Matched schedule entries currently use different graphics. Saving Show Details will unify all active entries to the selected graphic.
+                </div>
+            <?php endif; ?>
+
+            <?php if ($show_data['has_mixed_descriptions']): ?>
+                <div class="message" style="background:rgba(255,165,0,0.12); border:1px solid orange; color:orange;">
+                    Matched schedule entries currently have different descriptions. Saving Show Details will apply this description to all active entries.
                 </div>
             <?php endif; ?>
 
@@ -719,6 +745,17 @@ $status_colors = [
                     <input type="text" id="show_name_input" name="event_name"
                         value="<?php echo htmlspecialchars($show_name_val); ?>" required
                         <?php echo $is_show_read_only ? 'disabled' : ''; ?>>
+                </div>
+
+                <div class="form-group">
+                    <label for="show_description_input">Description <span class="label-optional">(Optional)</span></label>
+                    <textarea id="show_description_input" name="description" rows="3"
+                        maxlength="<?php echo ShowHelper::MAX_DESCRIPTION_LENGTH; ?>"
+                        class="event-description-textarea"
+                        aria-describedby="show-description-help"
+                        placeholder="Add an optional description to display on the public schedule..."
+                        <?php echo $is_show_read_only ? 'disabled' : ''; ?>><?php echo htmlspecialchars($show_description_val); ?></textarea>
+                    <small id="show-description-help" class="form-field-help">Optional. Displayed on the public schedule view (up to 2,000 characters).</small>
                 </div>
 
                 <div class="form-group">
@@ -806,6 +843,9 @@ $status_colors = [
                                     <strong><?php echo htmlspecialchars($entry['schedule_label']); ?></strong>
                                     <?php if ($show_data['has_mixed_assets'] && $entry['asset_id'] !== $show_data['primary_asset_id']): ?>
                                         <div class="show-mixed-badge"><?php echo htmlspecialchars($entry['filename_original']); ?></div>
+                                    <?php endif; ?>
+                                    <?php if ($show_data['has_mixed_descriptions'] && $entry['description'] !== $show_data['primary_description']): ?>
+                                        <div class="show-mixed-badge">Custom description</div>
                                     <?php endif; ?>
                                 </td>
                                 <td data-label="Time">
@@ -953,6 +993,16 @@ $status_colors = [
                     </div>
                 </div>
 
+                <div class="form-group" style="margin-top:15px;">
+                    <label for="dialog_description">Description <span class="label-optional">(Optional)</span></label>
+                    <textarea name="description" id="dialog_description" rows="3"
+                        maxlength="<?php echo ShowHelper::MAX_DESCRIPTION_LENGTH; ?>"
+                        class="event-description-textarea"
+                        aria-describedby="dialog-description-help"
+                        placeholder="Optional description shown on the public schedule..."></textarea>
+                    <small id="dialog-description-help" class="form-field-help">Optional. Displayed on the public schedule view (up to 2,000 characters).</small>
+                </div>
+
                 <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:10px;">
                     <button type="button" class="btn ext-btn-outline" onclick="closeTimeEntryDialog()">Cancel</button>
                     <button type="submit" id="dialogSaveBtn" class="btn">Save Time Entry</button>
@@ -1008,7 +1058,8 @@ $status_colors = [
             recur_forever: true,
             recur_days: [],
             tag_ids: showTagIds,
-            priority: 0
+            priority: 0,
+            description: <?php echo str_replace('</', '<\/', json_encode($show_data['primary_description'], JSON_UNESCAPED_UNICODE)); ?>
         };
         const reopenDialogOnLoad = <?php echo $reopen_dialog ? 'true' : 'false'; ?>;
         const reopenDialogState = <?php echo str_replace('</', '<\/', json_encode($dialog_state)); ?>;
@@ -1104,6 +1155,7 @@ $status_colors = [
             document.getElementById('dialog_recur_until').value = cfg.recur_until || '';
             document.getElementById('dialog_recur_forever').checked = Boolean(cfg.recur_forever);
             document.getElementById('dialog_priority').value = String(cfg.priority ?? 0);
+            document.getElementById('dialog_description').value = cfg.description || '';
 
             const recurDaysSet = new Set((cfg.recur_days || []).map(String));
             document.querySelectorAll('#timeEntryForm .dialog-recur-day').forEach(function (cb) {
@@ -1119,7 +1171,7 @@ $status_colors = [
             });
             syncDialogTagInputs();
 
-            ['dialog_start_date', 'dialog_start_time', 'dialog_end_time', 'dialog_recurrence', 'dialog_recur_until', 'dialog_recur_forever', 'dialog_priority'].forEach(function (id) {
+            ['dialog_start_date', 'dialog_start_time', 'dialog_end_time', 'dialog_recurrence', 'dialog_recur_until', 'dialog_recur_forever', 'dialog_priority', 'dialog_description'].forEach(function (id) {
                 const el = document.getElementById(id);
                 if (el) el.disabled = isReadOnly;
             });
@@ -1158,7 +1210,8 @@ $status_colors = [
                 recur_forever: Boolean(entry.recur_forever),
                 recur_days: entry.recurrence_days || [],
                 tag_ids: entry.tag_ids || [],
-                priority: entry.priority
+                priority: entry.priority,
+                description: entry.description || ''
             }, isReadOnly, title);
 
             if (typeof timeDialog.showModal === 'function') {

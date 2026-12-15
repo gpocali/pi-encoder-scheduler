@@ -290,4 +290,14 @@ $delWithHistory = ShowHelper::computeRecurringDeletePlan(
 assertSame(false, $delWithHistory['hard_delete'], 'Series with history is soft-ended');
 assertSame('2026-12-13', $delWithHistory['new_end_date'], 'Series with history ends yesterday');
 
+// 7. normalizeDescription and descriptionLength tests
+assertSame(null, ShowHelper::normalizeDescription(null), 'Null description normalizes to null');
+assertSame(null, ShowHelper::normalizeDescription(" \r\n\t "), 'Whitespace-only description normalizes to null');
+assertSame("Line A\nLine B", ShowHelper::normalizeDescription("  Line A\r\nLine B\r "), 'Normalizes CRLF/CR and trims description');
+assertSame(2000, ShowHelper::MAX_DESCRIPTION_LENGTH, 'Max description length constant is 2000');
+assertSame(5, ShowHelper::descriptionLength('hello'), 'ASCII description length');
+if (function_exists('mb_strlen')) {
+    assertSame(4, ShowHelper::descriptionLength('café'), 'UTF-8 multibyte description length');
+}
+
 echo "All ShowHelper tests passed.\n";

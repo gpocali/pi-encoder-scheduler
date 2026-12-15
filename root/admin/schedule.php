@@ -134,6 +134,9 @@ $nextLabelMap = [
                             </span>
                         </div>
                         <div class="public-live-show"><?php echo htmlspecialchars($chan['event_name']); ?></div>
+                        <?php if ($chan['is_live'] && $chan['description'] !== ''): ?>
+                            <div class="public-live-desc"><?php echo htmlspecialchars($chan['description'], ENT_QUOTES, 'UTF-8'); ?></div>
+                        <?php endif; ?>
                         <?php if ($chan['is_live'] && $chan['time_range'] !== ''): ?>
                             <div class="public-live-time"><?php echo htmlspecialchars($chan['time_range']); ?> ET</div>
                         <?php endif; ?>
@@ -253,6 +256,9 @@ $nextLabelMap = [
                                             <span class="carryover-suffix">(cont'd.)</span>
                                         <?php endif; ?>
                                     </div>
+                                    <?php if ($ev['description'] !== ''): ?>
+                                        <p class="public-day-event-description"><?php echo htmlspecialchars($ev['description'], ENT_QUOTES, 'UTF-8'); ?></p>
+                                    <?php endif; ?>
                                     <div class="public-day-meta">
                                         <?php if (!empty($ev['tag_names'])): ?>
                                             <span class="public-tag-list">
@@ -314,6 +320,9 @@ $nextLabelMap = [
                                                 <span class="carryover-suffix">(cont'd.)</span>
                                             <?php endif; ?>
                                         </span>
+                                        <?php if ($ev['description'] !== ''): ?>
+                                            <span class="public-week-event-desc"><?php echo htmlspecialchars($ev['description'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                        <?php endif; ?>
                                         <?php if ($filterTag === null && !empty($ev['tag_names'])): ?>
                                             <span class="public-cal-tags">
                                                 <?php echo htmlspecialchars(implode(', ', $ev['tag_names'])); ?>
@@ -406,6 +415,9 @@ $nextLabelMap = [
         </div>
         <div class="ext-dialog-body">
             <div id="publicDialogBadges" class="public-dialog-badges"></div>
+            <section id="publicDialogDescriptionSection" class="public-dialog-description-section" aria-label="Show description" hidden>
+                <p id="publicDialogDescription" class="public-dialog-description"></p>
+            </section>
             <dl class="public-detail-grid">
                 <dt>Air Time</dt>
                 <dd id="publicDialogTime"></dd>
@@ -469,6 +481,8 @@ $nextLabelMap = [
             const dialog = document.getElementById('publicEventDialog');
             const titleEl = document.getElementById('publicEventDialogTitle');
             const badgesEl = document.getElementById('publicDialogBadges');
+            const descSectionEl = document.getElementById('publicDialogDescriptionSection');
+            const descEl = document.getElementById('publicDialogDescription');
             const timeEl = document.getElementById('publicDialogTime');
             const durationEl = document.getElementById('publicDialogDuration');
             const channelsEl = document.getElementById('publicDialogChannels');
@@ -527,6 +541,17 @@ $nextLabelMap = [
                     upBadge.className = 'badge badge-default';
                     upBadge.textContent = 'SCHEDULED';
                     badgesEl.appendChild(upBadge);
+                }
+
+                if (descSectionEl && descEl) {
+                    const descText = typeof ev.description === 'string' ? ev.description.trim() : '';
+                    if (descText !== '') {
+                        descEl.textContent = descText;
+                        descSectionEl.hidden = false;
+                    } else {
+                        descEl.textContent = '';
+                        descSectionEl.hidden = true;
+                    }
                 }
 
                 timeEl.textContent = ev.full_time_range || '';

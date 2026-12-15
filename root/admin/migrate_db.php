@@ -303,6 +303,13 @@ try {
 
     echo "<h3>Migration (Round 9) completed successfully!</h3>";
 
+    echo "<h2>Starting Migration (Round 10 - Event Descriptions)...</h2>";
+
+    addColumnIfNotExists($pdo, 'events', 'description', "TEXT NULL AFTER event_name");
+    addColumnIfNotExists($pdo, 'recurring_events', 'description', "TEXT NULL AFTER event_name");
+
+    echo "<h3>Migration (Round 10) completed successfully!</h3>";
+
 } catch (Exception $e) {
     echo "<h3>Fatal Error: " . $e->getMessage() . "</h3>";
 }

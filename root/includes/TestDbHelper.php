@@ -138,6 +138,7 @@ class TestDbHelper
             "CREATE TABLE `events` (
                 `id` INT NOT NULL AUTO_INCREMENT,
                 `event_name` VARCHAR(255) NOT NULL,
+                `description` TEXT NULL DEFAULT NULL,
                 `start_time` DATETIME NOT NULL,
                 `end_time` DATETIME NOT NULL,
                 `asset_id` INT NOT NULL,

@@ -1,6 +1,7 @@
 <?php
 require_once 'auth.php';
 require_once '../db_connect.php';
+require_once 'includes/ShowHelper.php';
 
 require_role('admin');
 
@@ -106,6 +107,7 @@ function export_events($start_date, $end_date, $tag_id = null, $full_backup = fa
         SELECT 
             e.id,
             e.event_name,
+            e.description,
             e.start_time,
             e.end_time,
             e.asset_id,
@@ -134,6 +136,7 @@ function export_events($start_date, $end_date, $tag_id = null, $full_backup = fa
         $export_data[] = [
             'id' => (int)$event['id'],
             'event_name' => $event['event_name'],
+            'description' => ShowHelper::normalizeDescription($event['description'] ?? null),
             'start_time' => $event['start_time'],
             'end_time' => $event['end_time'],
             'asset_id' => (int)$event['asset_id'],
@@ -224,6 +227,20 @@ function process_import($input_data) {
             }
             
             $priority = isset($event_data['priority']) ? (int)$event_data['priority'] : 0;
+
+            $has_description_key = array_key_exists('description', $event_data);
+            $description = null;
+            if ($has_description_key) {
+                if ($event_data['description'] !== null && !is_string($event_data['description'])) {
+                    $results['errors'][] = "Event #$event_index ('{$event_data['event_name']}'): description must be a string or null";
+                    continue;
+                }
+                $description = ShowHelper::normalizeDescription($event_data['description']);
+                if ($description !== null && ShowHelper::descriptionLength($description) > ShowHelper::MAX_DESCRIPTION_LENGTH) {
+                    $results['errors'][] = "Event #$event_index ('{$event_data['event_name']}'): description cannot exceed " . ShowHelper::MAX_DESCRIPTION_LENGTH . " characters";
+                    continue;
+                }
+            }
             
             $event_id = isset($event_data['id']) ? (int)$event_data['id'] : 0;
             $is_update = ($event_id > 0);
@@ -236,16 +253,30 @@ function process_import($input_data) {
                     continue;
                 }
                 
-                $sql_update = "UPDATE events SET event_name = ?, start_time = ?, end_time = ?, asset_id = ?, priority = ? WHERE id = ?";
-                $stmt_update = $pdo->prepare($sql_update);
-                $stmt_update->execute([
-                    $event_data['event_name'],
-                    $event_data['start_time'],
-                    $event_data['end_time'],
-                    $asset_id,
-                    $priority,
-                    $event_id
-                ]);
+                if ($has_description_key) {
+                    $sql_update = "UPDATE events SET event_name = ?, description = ?, start_time = ?, end_time = ?, asset_id = ?, priority = ? WHERE id = ?";
+                    $stmt_update = $pdo->prepare($sql_update);
+                    $stmt_update->execute([
+                        $event_data['event_name'],
+                        $description,
+                        $event_data['start_time'],
+                        $event_data['end_time'],
+                        $asset_id,
+                        $priority,
+                        $event_id
+                    ]);
+                } else {
+                    $sql_update = "UPDATE events SET event_name = ?, start_time = ?, end_time = ?, asset_id = ?, priority = ? WHERE id = ?";
+                    $stmt_update = $pdo->prepare($sql_update);
+                    $stmt_update->execute([
+                        $event_data['event_name'],
+                        $event_data['start_time'],
+                        $event_data['end_time'],
+                        $asset_id,
+                        $priority,
+                        $event_id
+                    ]);
+                }
                 
                 $pdo->prepare("DELETE FROM event_tags WHERE event_id = ?")->execute([$event_id]);
                 
@@ -255,10 +286,11 @@ function process_import($input_data) {
                 
                 $results['updated'][] = $event_id;
             } else {
-                $sql_insert = "INSERT INTO events (event_name, start_time, end_time, asset_id, priority) VALUES (?, ?, ?, ?, ?)";
+                $sql_insert = "INSERT INTO events (event_name, description, start_time, end_time, asset_id, priority) VALUES (?, ?, ?, ?, ?, ?)";
                 $stmt_insert = $pdo->prepare($sql_insert);
                 $stmt_insert->execute([
                     $event_data['event_name'],
+                    $has_description_key ? $description : null,
                     $event_data['start_time'],
                     $event_data['end_time'],
                     $asset_id,
@@ -482,7 +514,7 @@ $selected_end = !empty($_POST['export_end']) ? $_POST['export_end'] : $default_e
         <div class="card" style="margin-top:20px;">
             <h2>Import Events</h2>
             <p style="color:#aaa; margin-top:-10px; margin-bottom:15px;">
-                Import events from JSON. Each event object must have: <code>event_name</code>, <code>start_time</code>, <code>end_time</code>, <code>asset_id</code>, and optional <code>id</code>, <code>tag_ids</code>, <code>priority</code>.
+                Import events from JSON. Each event object must have: <code>event_name</code>, <code>start_time</code>, <code>end_time</code>, <code>asset_id</code>, and optional <code>id</code>, <code>description</code>, <code>tag_ids</code>, <code>priority</code>.
             </p>
             <p style="color:#aaa; margin-top:-10px; margin-bottom:15px; font-size:0.9em;">
                 <strong>Upsert Logic:</strong> If an event contains an <code>id</code> that matches an existing event, that event will be updated. Otherwise (or if <code>id</code> is omitted, null, or 0), a new ID will be generated and the event added.
@@ -530,6 +562,7 @@ $example_json = [
     [
         "id" => 1,
         "event_name" => "Morning Show - Update",
+        "description" => "Live morning music and campus news.",
         "start_time" => "2025-06-01 09:00:00",
         "end_time" => "2025-06-01 10:00:00",
         "asset_id" => 5,
@@ -553,6 +586,7 @@ echo json_encode($example_json, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
                 <strong>Field descriptions:</strong><br>
                 - <code>id</code>: Existing event ID (if present and > 0, updates; otherwise creates new)<br>
                 - <code>event_name</code>: Display name for the event (required)<br>
+                - <code>description</code>: Optional public schedule description (up to 2,000 characters; omitted on update preserves existing value)<br>
                 - <code>start_time</code> / <code>end_time</code>: DateTime in format "Y-m-d H:i:s" (required)<br>
                 - <code>asset_id</code>: ID of the asset to play (required, must exist)<br>
                 - <code>tag_ids</code>: Array of tag IDs to associate (optional)<br>

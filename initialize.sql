@@ -61,6 +61,7 @@ CREATE TABLE `assets` (
 CREATE TABLE `events` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `event_name` varchar(255) NOT NULL,
+  `description` text DEFAULT NULL,
   `start_time` datetime NOT NULL COMMENT 'Event start time in UTC',
   `end_time` datetime NOT NULL COMMENT 'Event end time in UTC',
   `asset_id` int(11) NOT NULL,

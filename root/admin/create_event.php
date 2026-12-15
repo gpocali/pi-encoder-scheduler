@@ -40,6 +40,7 @@ $default_end->modify('+1 hour');
 $default_end_time = $default_end->format('H:i');
 
 $event_name = '';
+$description = '';
 $asset_id = 0;
 $sync_existing_asset = true;
 
@@ -91,6 +92,7 @@ if (isset($_GET['duplicate_id']) && $event_id > 0) {
 
     if ($dup_event) {
         $event_name = $dup_event['event_name'] . " (Copy)";
+        $description = ShowHelper::normalizeDescription($dup_event['description'] ?? null) ?? '';
         $stmt_tags = $pdo->prepare("SELECT tag_id FROM event_tags WHERE event_id = ?");
         $stmt_tags->execute([$event_id]);
         $selected_tag_ids = array_map('intval', $stmt_tags->fetchAll(PDO::FETCH_COLUMN));
@@ -157,6 +159,8 @@ $entries = [
 
 if ($_SERVER["REQUEST_METHOD"] == "POST") {
     $event_name = trim((string) ($_POST['event_name'] ?? ''));
+    $description_db = ShowHelper::normalizeDescription($_POST['description'] ?? null);
+    $description = $description_db ?? '';
     $asset_id = (int) ($_POST['existing_asset_id'] ?? 0);
     $sync_existing_asset = isset($_POST['sync_existing_asset']);
 
@@ -180,6 +184,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 
     if ($event_name === '') {
         $errors[] = "Show name is required.";
+    }
+    if ($description_db !== null && ShowHelper::descriptionLength($description_db) > ShowHelper::MAX_DESCRIPTION_LENGTH) {
+        $errors[] = "Description cannot exceed " . ShowHelper::MAX_DESCRIPTION_LENGTH . " characters.";
     }
     if ($asset_id <= 0) {
         $errors[] = "Please select a show graphic.";
@@ -310,17 +317,22 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                     $event_name,
                     $asset_id,
                     $allowed_tag_ids,
-                    $is_unrestricted_role
+                    $is_unrestricted_role,
+                    null,
+                    null,
+                    $description_db,
+                    true
                 );
             }
 
             $tzUtc = new DateTimeZone('UTC');
             foreach ($parsed_entries as $pe) {
                 if ($pe['recurrence'] !== 'none') {
-                    $sql_recur = "INSERT INTO recurring_events (event_name, start_time, duration, start_date, end_date, recurrence_type, recurrence_days, asset_id, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    $sql_recur = "INSERT INTO recurring_events (event_name, description, start_time, duration, start_date, end_date, recurrence_type, recurrence_days, asset_id, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
                     $stmt_recur = $pdo->prepare($sql_recur);
                     $stmt_recur->execute([
                         $event_name,
+                        $description_db,
                         $pe['start_time'],
                         $pe['duration'],
                         $pe['start_date'],
@@ -341,9 +353,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                     $end_utc = (clone $pe['end_dt'])->setTimezone($tzUtc)->format('Y-m-d H:i:s');
                     $primary_tag = $pe['tag_ids'][0];
 
-                    $sql_event = "INSERT INTO events (event_name, start_time, end_time, asset_id, priority, tag_id) VALUES (?, ?, ?, ?, ?, ?)";
+                    $sql_event = "INSERT INTO events (event_name, description, start_time, end_time, asset_id, priority, tag_id) VALUES (?, ?, ?, ?, ?, ?, ?)";
                     $stmt_event = $pdo->prepare($sql_event);
-                    $stmt_event->execute([$event_name, $start_utc, $end_utc, $asset_id, $pe['priority'], $primary_tag]);
+                    $stmt_event->execute([$event_name, $description_db, $start_utc, $end_utc, $asset_id, $pe['priority'], $primary_tag]);
                     $new_event_id = (int) $pdo->lastInsertId();
 
                     $stmt_et = $pdo->prepare("INSERT INTO event_tags (event_id, tag_id) VALUES (?, ?)");

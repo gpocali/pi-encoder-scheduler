@@ -11,6 +11,8 @@
     ?>;
     let userManuallyPickedAsset = <?php echo ($asset_id > 0) ? 'true' : 'false'; ?>;
     let lastAutoFilledShowKey = '';
+    let userManuallyEditedDescription = <?php echo (isset($description) && $description !== '') ? 'true' : 'false'; ?>;
+    let lastAutoFilledDescription = '';
 
     function normalizeShowNameJs(name) {
         return String(name || '').trim().toLowerCase();
@@ -42,15 +44,25 @@
         }
     }
 
+    function onShowDescriptionInput() {
+        userManuallyEditedDescription = true;
+        const key = normalizeShowNameJs(document.getElementById('event_name')?.value || '');
+        updateSyncOptionVisibility(key !== '' ? existingShowsMap[key] : null);
+    }
+
     function updateSyncOptionVisibility(matchedShow) {
         const syncWrap = document.getElementById('sync-existing-asset-wrap');
         const currentAssetId = Number(document.getElementById('selected_asset_id')?.value || 0);
+        const currentDesc = String(document.getElementById('event_description')?.value || '').replace(/\r\n?/g, '\n').trim();
         if (!syncWrap) return;
-        if (matchedShow && matchedShow.active_count > 0 && currentAssetId > 0 && currentAssetId !== Number(matchedShow.asset_id || 0)) {
-            syncWrap.hidden = false;
-        } else {
+        if (!matchedShow || matchedShow.active_count <= 0) {
             syncWrap.hidden = true;
+            return;
         }
+        const matchedDesc = String(matchedShow.description || '').replace(/\r\n?/g, '\n').trim();
+        const assetChanged = currentAssetId > 0 && currentAssetId !== Number(matchedShow.asset_id || 0);
+        const descChanged = currentDesc !== matchedDesc;
+        syncWrap.hidden = !(assetChanged || descChanged);
     }
 
     function onShowNameInput() {
@@ -66,6 +78,11 @@
 
         if (!matched) {
             banner.hidden = true;
+            const descEl = document.getElementById('event_description');
+            if (descEl && !userManuallyEditedDescription && descEl.value === lastAutoFilledDescription) {
+                descEl.value = '';
+                lastAutoFilledDescription = '';
+            }
             updateSyncOptionVisibility(null);
             return;
         }
@@ -80,6 +97,13 @@
             setAssetPreview(matched.asset_id, matched.asset_name, matched.mime_type || '');
             lastAutoFilledShowKey = key;
             updateAssetTagWarning();
+        }
+
+        const descEl = document.getElementById('event_description');
+        if (descEl && !userManuallyEditedDescription) {
+            const nextDesc = matched.description || '';
+            descEl.value = nextDesc;
+            lastAutoFilledDescription = nextDesc;
         }
 
         updateSyncOptionVisibility(matched);

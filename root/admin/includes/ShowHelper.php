@@ -5,6 +5,32 @@ require_once __DIR__ . '/../ScheduleLogic.php';
 class ShowHelper
 {
     public const LOCAL_TIMEZONE = 'America/New_York';
+    public const MAX_DESCRIPTION_LENGTH = 2000;
+
+    /**
+     * Normalize an optional event/show description for storage (empty/whitespace becomes null).
+     *
+     * @param mixed $raw
+     */
+    public static function normalizeDescription($raw): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $str = str_replace(["\r\n", "\r"], "\n", (string) $raw);
+        $trimmed = trim($str);
+        return $trimmed === '' ? null : $trimmed;
+    }
+
+    /**
+     * Measure UTF-8 character length of a description string.
+     */
+    public static function descriptionLength(string $text): int
+    {
+        return function_exists('mb_strlen')
+            ? mb_strlen($text, 'UTF-8')
+            : strlen($text);
+    }
 
     /**
      * Normalize a show/event name for case-insensitive, whitespace-trimmed correlation.
@@ -596,6 +622,7 @@ class ShowHelper
                 'raw_id' => $id,
                 'edit_id' => 'recur_' . $id . '_0',
                 'event_name' => (string) $row['event_name'],
+                'description' => self::normalizeDescription($row['description'] ?? null) ?? '',
                 'is_series' => true,
                 'is_exception' => false,
                 'is_past' => false,
@@ -701,6 +728,7 @@ class ShowHelper
                 'raw_id' => $id,
                 'edit_id' => (string) $id,
                 'event_name' => (string) $row['event_name'],
+                'description' => self::normalizeDescription($row['description'] ?? null) ?? '',
                 'is_series' => false,
                 'is_exception' => $isException,
                 'is_past' => $isPast,
@@ -744,12 +772,15 @@ class ShowHelper
         $editableActiveCount = 0;
         $activeAssetIds = [];
         $allAssetIds = [];
+        $activeDescriptions = [];
+        $allDescriptions = [];
         $primaryEntry = null;
 
         foreach ($entries as $entry) {
             if ($entry['asset_id'] > 0) {
                 $allAssetIds[$entry['asset_id']] = true;
             }
+            $allDescriptions[(string) $entry['description']] = true;
             if ($entry['is_read_only']) {
                 $pastCount++;
             } else {
@@ -760,6 +791,7 @@ class ShowHelper
                 if ($entry['asset_id'] > 0) {
                     $activeAssetIds[$entry['asset_id']] = true;
                 }
+                $activeDescriptions[(string) $entry['description']] = true;
                 if ($primaryEntry === null) {
                     $primaryEntry = $entry;
                 }
@@ -771,6 +803,7 @@ class ShowHelper
         }
 
         $distinctAssetCount = !empty($activeAssetIds) ? count($activeAssetIds) : count($allAssetIds);
+        $distinctDescCount = !empty($activeDescriptions) ? count($activeDescriptions) : count($allDescriptions);
 
         return [
             'show_name' => $primaryEntry ? $primaryEntry['event_name'] : trim($showName),
@@ -782,7 +815,9 @@ class ShowHelper
             'primary_asset_id' => $primaryEntry ? (int) $primaryEntry['asset_id'] : 0,
             'primary_asset_name' => $primaryEntry ? $primaryEntry['asset_display_name'] : 'No Asset Selected',
             'primary_asset_mime' => $primaryEntry ? $primaryEntry['mime_type'] : '',
+            'primary_description' => $primaryEntry ? (string) $primaryEntry['description'] : '',
             'has_mixed_assets' => $distinctAssetCount > 1,
+            'has_mixed_descriptions' => $distinctDescCount > 1,
             'has_restricted_entries' => $hasRestrictedEntries,
             'has_permission' => !empty($entries) && $hasAnyPermittedEntry,
             'can_edit_show' => $editableActiveCount > 0,
@@ -831,6 +866,7 @@ class ShowHelper
                 $showsByKey[$key] = [
                     'show_key' => $key,
                     'show_name' => $name,
+                    'description' => self::normalizeDescription($row['description'] ?? null) ?? '',
                     'asset_id' => (int) ($row['asset_id'] ?? 0),
                     'asset_name' => (string) ($row['asset_display_name'] ?: ($row['filename_original'] ?? 'N/A')),
                     'mime_type' => (string) ($row['mime_type'] ?? ''),
@@ -845,6 +881,7 @@ class ShowHelper
                 $showsByKey[$key]['active_count']++;
                 if (!$showsByKey[$key]['_has_active_primary']) {
                     $showsByKey[$key]['show_name'] = $name;
+                    $showsByKey[$key]['description'] = self::normalizeDescription($row['description'] ?? null) ?? '';
                     $showsByKey[$key]['asset_id'] = (int) ($row['asset_id'] ?? 0);
                     $showsByKey[$key]['asset_name'] = (string) ($row['asset_display_name'] ?: ($row['filename_original'] ?? 'N/A'));
                     $showsByKey[$key]['mime_type'] = (string) ($row['mime_type'] ?? '');
@@ -854,7 +891,7 @@ class ShowHelper
         };
 
         $sqlRecur = "
-            SELECT re.id, re.event_name, re.start_date, re.end_date, re.asset_id,
+            SELECT re.id, re.event_name, re.description, re.start_date, re.end_date, re.asset_id,
                    a.filename_original, a.display_name as asset_display_name, a.mime_type,
                    GROUP_CONCAT(DISTINCT ret.tag_id) as tag_ids
             FROM recurring_events re
@@ -873,7 +910,7 @@ class ShowHelper
         }
 
         $sqlEvents = "
-            SELECT e.id, e.event_name, e.end_time, e.asset_id, e.tag_id,
+            SELECT e.id, e.event_name, e.description, e.end_time, e.asset_id, e.tag_id,
                    a.filename_original, a.display_name as asset_display_name, a.mime_type,
                    GROUP_CONCAT(DISTINCT et.tag_id) as tag_ids
             FROM events e
@@ -908,7 +945,7 @@ class ShowHelper
     }
 
     /**
-     * Synchronize Show Name and Show Graphic across all active, editable entries matching $currentShowName.
+     * Synchronize Show Name, Show Graphic, and optionally Description across all active, editable entries matching $currentShowName.
      * Past one-offs and ended recurring series are preserved untouched.
      * Must be called inside an active PDO transaction.
      *
@@ -922,12 +959,15 @@ class ShowHelper
         array $allowedTagIds,
         bool $isUnrestrictedRole,
         ?string $todayLocal = null,
-        ?string $nowUtc = null
+        ?string $nowUtc = null,
+        ?string $newDescription = null,
+        bool $syncDescription = false
     ): array {
         $tzLocal = new DateTimeZone(self::LOCAL_TIMEZONE);
         $tzUtc = new DateTimeZone('UTC');
         $todayLocal = $todayLocal ?? (new DateTime('now', $tzLocal))->format('Y-m-d');
         $nowUtc = $nowUtc ?? (new DateTime('now', $tzUtc))->format('Y-m-d H:i:s');
+        $normalizedNewDesc = self::normalizeDescription($newDescription);
 
         $allowedSet = [];
         foreach ($allowedTagIds as $tid) {
@@ -972,7 +1012,10 @@ class ShowHelper
                 }
             }
 
-            if ((string) $series['event_name'] === $newShowName && (int) $series['asset_id'] === $newAssetId) {
+            $existingDesc = self::normalizeDescription($series['description'] ?? null);
+            $descChanged = $syncDescription && ($existingDesc !== $normalizedNewDesc);
+
+            if ((string) $series['event_name'] === $newShowName && (int) $series['asset_id'] === $newAssetId && !$descChanged) {
                 $stats['skipped']++;
                 continue;
             }
@@ -981,21 +1024,29 @@ class ShowHelper
             $seriesId = (int) $series['id'];
 
             if ($plan['mode'] === 'in_place') {
-                $stmtUpd = $pdo->prepare("UPDATE recurring_events SET event_name = ?, asset_id = ? WHERE id = ?");
-                $stmtUpd->execute([$newShowName, $newAssetId, $seriesId]);
+                if ($syncDescription) {
+                    $stmtUpd = $pdo->prepare("UPDATE recurring_events SET event_name = ?, description = ?, asset_id = ? WHERE id = ?");
+                    $stmtUpd->execute([$newShowName, $normalizedNewDesc, $newAssetId, $seriesId]);
+                } else {
+                    $stmtUpd = $pdo->prepare("UPDATE recurring_events SET event_name = ?, asset_id = ? WHERE id = ?");
+                    $stmtUpd->execute([$newShowName, $newAssetId, $seriesId]);
+                }
                 $stats['updated_series_in_place']++;
             } else {
                 // End old series yesterday, create continuation starting today, copy tags, repoint future exceptions
                 $pdo->prepare("UPDATE recurring_events SET end_date = ? WHERE id = ?")
                     ->execute([$plan['old_end_date'], $seriesId]);
 
+                $continuationDesc = $syncDescription ? $normalizedNewDesc : $existingDesc;
+
                 $stmtIns = $pdo->prepare("
                     INSERT INTO recurring_events
-                    (event_name, start_time, duration, start_date, end_date, recurrence_type, recurrence_days, asset_id, priority, parent_event_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (event_name, description, start_time, duration, start_date, end_date, recurrence_type, recurrence_days, asset_id, priority, parent_event_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ");
                 $stmtIns->execute([
                     $newShowName,
+                    $continuationDesc,
                     $series['start_time'],
                     (int) $series['duration'],
                     $plan['new_start_date'],
@@ -1027,7 +1078,7 @@ class ShowHelper
 
         // 2. Active / upcoming one-off events (including exceptions)
         $stmtEvents = $pdo->prepare("
-            SELECT e.id, e.event_name, e.asset_id, e.tag_id, e.end_time,
+            SELECT e.id, e.event_name, e.description, e.asset_id, e.tag_id, e.end_time,
                    GROUP_CONCAT(DISTINCT et.tag_id) as tag_ids
             FROM events e
             LEFT JOIN event_tags et ON e.id = et.event_id
@@ -1058,13 +1109,21 @@ class ShowHelper
                 }
             }
 
-            if ((string) $ev['event_name'] === $newShowName && (int) $ev['asset_id'] === $newAssetId) {
+            $existingDesc = self::normalizeDescription($ev['description'] ?? null);
+            $descChanged = $syncDescription && ($existingDesc !== $normalizedNewDesc);
+
+            if ((string) $ev['event_name'] === $newShowName && (int) $ev['asset_id'] === $newAssetId && !$descChanged) {
                 $stats['skipped']++;
                 continue;
             }
 
-            $pdo->prepare("UPDATE events SET event_name = ?, asset_id = ? WHERE id = ?")
-                ->execute([$newShowName, $newAssetId, (int) $ev['id']]);
+            if ($syncDescription) {
+                $pdo->prepare("UPDATE events SET event_name = ?, description = ?, asset_id = ? WHERE id = ?")
+                    ->execute([$newShowName, $normalizedNewDesc, $newAssetId, (int) $ev['id']]);
+            } else {
+                $pdo->prepare("UPDATE events SET event_name = ?, asset_id = ? WHERE id = ?")
+                    ->execute([$newShowName, $newAssetId, (int) $ev['id']]);
+            }
             $stats['updated_one_offs']++;
         }
 

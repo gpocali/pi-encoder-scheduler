@@ -5,12 +5,12 @@ A PHP/MySQL-based graphic scheduler for radio station automation. Designed for W
 ## Features
 
 ### Core Scheduling
-- **Event Management**: Create, edit, and delete scheduled events with start/end times
+- **Event Management**: Create, edit, and delete scheduled events with start/end times and optional public descriptions
 - **Asset Association**: Link graphics files to events for playback
 - **Tag-based Routing**: Events are routed to specific output channels (tags)
 - **Priority System**: Higher priority events preempt lower priority ones
 - **Schedule Conflict Resolution**: Automatic handling of overlapping events based on priority
-- **Public Read-Only Schedule**: Unauthenticated Day, Week, and Month schedule views at `/schedule` (`/schedule.php`) with channel filtering and read-only event details
+- **Public Read-Only Schedule**: Unauthenticated Day, Week, and Month schedule views at `/schedule` (`/schedule.php`) with channel filtering and read-only event details (including optional descriptions)
 
 ### User Management
 - **Role-based Access Control**:
@@ -236,7 +236,7 @@ The `Event-Refactor` branch contains experimental features that were being devel
 ### Creating an Event
 1. Log in as admin or user
 2. Navigate to "Create Event"
-3. Enter event name, select start/end times
+3. Enter event name, optional description (shown on the public schedule), and select start/end times
 4. Choose asset and tags
 5. Set priority (`0` = Normal/Default, `1` = Low, `2` = Medium, `3` = High; higher = takes precedence)
 6. Submit
@@ -252,6 +252,7 @@ The `Event-Refactor` branch contains experimental features that were being devel
 [
   {
     "event_name": "Morning Show",
+    "description": "Live morning music and campus news.",
     "start_time": "2025-06-01 09:00:00",
     "end_time": "2025-06-01 10:00:00",
     "asset_id": 5,
@@ -261,6 +262,7 @@ The `Event-Refactor` branch contains experimental features that were being devel
   {
     "id": 12,
     "event_name": "Updated Show",
+    "description": null,
     "start_time": "2025-06-01 09:00:00",
     "end_time": "2025-06-01 10:00:00",
     "asset_id": 5,

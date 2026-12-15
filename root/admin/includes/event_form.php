@@ -1,6 +1,6 @@
 <?php
 // Expects:
-// $event_name, $asset_id, $selected_asset_name, $selected_asset_mime
+// $event_name, $description, $asset_id, $selected_asset_name, $selected_asset_mime
 // $entries (array of schedule entries)
 // $tags, $existing_shows, $sync_existing_asset
 // $dashboard_state (array)
@@ -23,7 +23,7 @@
     <div class="card">
         <h2 style="margin-top:0;">Show Details</h2>
         <p style="color:#aaa; margin-top:-6px; margin-bottom:1.25em; font-size:0.92em;">
-            Events with the same name are grouped into one Show and share the show name and graphic.
+            Events with the same name are grouped into one Show and share the show name, description, and graphic.
         </p>
 
         <div class="form-group">
@@ -50,8 +50,19 @@
             <label id="sync-existing-asset-wrap" class="show-correlation-sync" hidden>
                 <input type="checkbox" name="sync_existing_asset" id="sync_existing_asset" value="1"
                     <?php echo !empty($sync_existing_asset) ? 'checked' : ''; ?>>
-                <span>Also update the graphic on existing active schedules for this show</span>
+                <span>Also update the graphic and description on existing active schedules for this show</span>
             </label>
+        </div>
+
+        <div class="form-group">
+            <label for="event_description">Description <span class="label-optional">(Optional)</span></label>
+            <textarea id="event_description" name="description" rows="3"
+                maxlength="<?php echo ShowHelper::MAX_DESCRIPTION_LENGTH; ?>"
+                class="event-description-textarea"
+                aria-describedby="event-description-help"
+                placeholder="Add an optional description to display on the public schedule..."
+                oninput="onShowDescriptionInput()"><?php echo htmlspecialchars($description ?? ''); ?></textarea>
+            <small id="event-description-help" class="form-field-help">Optional. Displayed on the public schedule view (up to 2,000 characters).</small>
         </div>
 
         <div class="form-group" style="margin-bottom:0;">

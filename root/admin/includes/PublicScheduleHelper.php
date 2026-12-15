@@ -209,6 +209,47 @@ class PublicScheduleHelper
     }
 
     /**
+     * Normalize an optional description for public display (returns '' when empty/null).
+     *
+     * @param mixed $raw
+     */
+    public static function normalizeDescription($raw): string
+    {
+        if ($raw === null) {
+            return '';
+        }
+        $str = str_replace(["\r\n", "\r"], "\n", (string) $raw);
+        return trim($str);
+    }
+
+    /**
+     * Collapse whitespace and truncate a description into a single-line tooltip excerpt.
+     */
+    public static function buildTooltipExcerpt(string $description, int $maxLength = 140): string
+    {
+        $collapsed = preg_replace('/\s+/u', ' ', trim($description));
+        if ($collapsed === null) {
+            $collapsed = preg_replace('/\s+/', ' ', trim($description)) ?? trim($description);
+        }
+        if ($collapsed === '' || $maxLength <= 0) {
+            return '';
+        }
+
+        $len = function_exists('mb_strlen')
+            ? mb_strlen($collapsed, 'UTF-8')
+            : strlen($collapsed);
+        if ($len <= $maxLength) {
+            return $collapsed;
+        }
+
+        $sliceLen = max(1, $maxLength - 1);
+        $prefix = function_exists('mb_substr')
+            ? mb_substr($collapsed, 0, $sliceLen, 'UTF-8')
+            : substr($collapsed, 0, $sliceLen);
+        return rtrim($prefix) . '…';
+    }
+
+    /**
      * Format a compact 12-hour time such as '9:00a' or '12:30p'.
      */
     public static function formatCompactTime(DateTimeInterface $dt): string
@@ -292,6 +333,7 @@ class PublicScheduleHelper
             $fullTimeRange = $startLocal->format('D, M j, Y, g:i A') . ' – ' . $endLocal->format('D, M j, Y, g:i A') . ' ET';
         }
 
+        $description = $isGap ? '' : self::normalizeDescription($ev['description'] ?? null);
         $preemptionLabel = !$isGap ? ScheduleLogic::formatPreemptionSummary($ev, self::LOCAL_TIMEZONE) : '';
         $titleParts = [];
         if ($isCarryover) {
@@ -300,12 +342,19 @@ class PublicScheduleHelper
         if ($preemptionLabel !== '') {
             $titleParts[] = $preemptionLabel;
         }
+        if ($description !== '') {
+            $excerpt = self::buildTooltipExcerpt($description);
+            if ($excerpt !== '') {
+                $titleParts[] = $excerpt;
+            }
+        }
 
         $durationSeconds = max(0, $endUtc->getTimestamp() - $startUtc->getTimestamp());
 
         return [
             'event_name' => $eventName,
             'display_name' => $displayName,
+            'description' => $description,
             'is_carryover' => $isCarryover,
             'show_carryover_suffix' => $showCarryoverSuffix,
             'is_gap' => $isGap,
@@ -423,6 +472,7 @@ class PublicScheduleHelper
                     'tag_name' => $tagName,
                     'is_live' => true,
                     'event_name' => (string) ($liveEvent['event_name'] ?? 'Live Event'),
+                    'description' => self::normalizeDescription($liveEvent['description'] ?? null),
                     'time_range' => $timeRange,
                 ];
             } else {
@@ -431,6 +481,7 @@ class PublicScheduleHelper
                     'tag_name' => $tagName,
                     'is_live' => false,
                     'event_name' => 'Regular Programming',
+                    'description' => '',
                     'time_range' => '',
                 ];
             }

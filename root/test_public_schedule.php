@@ -140,12 +140,19 @@ $rawLiveEvent = [
     'uploaded_by' => 7,
     'edit_url' => 'edit_event.php?id=42',
     'event_name' => 'Midday Live',
+    'description' => "  Live studio session\r\nwith special guests.  ",
     'start_time' => '2026-12-15 17:00:00', // 12:00 PM EST
     'end_time' => '2026-12-15 18:30:00',   // 1:30 PM EST
     'priority' => 2,
     'tag_names' => 'WRHU',
     'preemptions' => [
-        ['type' => 'end', 'start_time' => '2026-12-15 18:30:00', 'end_time' => '2026-12-15 19:00:00', 'tag_name' => 'WRHU'],
+        [
+            'type' => 'end',
+            'start_time' => '2026-12-15 18:30:00',
+            'end_time' => '2026-12-15 19:00:00',
+            'tag_name' => 'WRHU',
+            'preempted_by' => ['NY Islanders'],
+        ],
     ],
 ];
 $pubLive = PublicScheduleHelper::buildPublicEvent($rawLiveEvent, '2026-12-15', $tagMap, $nowUtc);
@@ -155,35 +162,90 @@ foreach (['id', 'asset_id', 'filename_original', 'filename_disk', 'md5_hash', 'u
 assertSameValue('live', $pubLive['status'], 'Live event status');
 assertSameValue('1h 30m', $pubLive['duration_label'], 'Duration label 1h 30m');
 assertSameValue('Medium', $pubLive['priority_label'], 'Priority label Medium');
-assertSameValue('Preempted: 1:30p WRHU', $pubLive['preemption_label'], 'Preemption summary formatted');
+assertSameValue('Preempted by NY Islanders (1:30p WRHU)', $pubLive['preemption_label'], 'Preemption summary includes preempting show name');
+assertSameValue("Live studio session\nwith special guests.", $pubLive['description'], 'Public event normalizes description');
+assertSameValue('Preempted by NY Islanders (1:30p WRHU) | Live studio session with special guests.', $pubLive['title_tooltip'], 'Tooltip includes collapsed description excerpt');
+
+// Legacy unnamed preemption record fallback
+$pubLegacyPreempt = PublicScheduleHelper::buildPublicEvent([
+    'event_name' => 'Legacy Preempted',
+    'start_time' => '2026-12-15 17:00:00',
+    'end_time' => '2026-12-15 18:30:00',
+    'priority' => 1,
+    'tag_names' => 'WRHU',
+    'preemptions' => [
+        ['type' => 'end', 'start_time' => '2026-12-15 18:30:00', 'end_time' => '2026-12-15 19:00:00', 'tag_name' => 'WRHU'],
+    ],
+], '2026-12-15', $tagMap, $nowUtc);
+assertSameValue('Preempted: 1:30p WRHU', $pubLegacyPreempt['preemption_label'], 'Legacy preemption summary fallback preserved');
+
+// End-to-end ScheduleLogic::resolveSchedule -> PublicScheduleHelper::buildPublicEvent
+$resolvedPipeline = ScheduleLogic::resolveSchedule([
+    [
+        'id' => 501,
+        'tag_id' => 1,
+        'tag_name' => 'WRHU',
+        'event_name' => 'Regular Show',
+        'start_time' => '2026-12-15 18:00:00',
+        'end_time' => '2026-12-15 20:00:00',
+        'priority' => 0,
+    ],
+    [
+        'id' => 502,
+        'tag_id' => 1,
+        'tag_name' => 'WRHU',
+        'event_name' => 'Hofstra Basketball',
+        'start_time' => '2026-12-15 19:00:00',
+        'end_time' => '2026-12-15 21:00:00',
+        'priority' => 2,
+    ],
+], $tagMap);
+$regularSeg = array_values(array_filter($resolvedPipeline, fn($e) => (int) $e['id'] === 501));
+assertSameValue(1, count($regularSeg), 'End-to-end pipeline retains unpreempted portion of Regular Show');
+$pubPipeline = PublicScheduleHelper::buildPublicEvent($regularSeg[0], '2026-12-15', $tagMap, $nowUtc);
+assertSameValue('Preempted by Hofstra Basketball (2:00p WRHU)', $pubPipeline['preemption_label'], 'End-to-end public preemption_label shows preempting event name');
+assertSameValue('Preempted by Hofstra Basketball (2:00p WRHU)', $pubPipeline['title_tooltip'], 'End-to-end public title_tooltip shows preempting event name');
 
 $pubPast = PublicScheduleHelper::buildPublicEvent([
     'event_name' => 'Morning Show',
+    'description' => "   \r\n\t  ",
     'start_time' => '2026-12-15 13:00:00',
     'end_time' => '2026-12-15 15:00:00',
     'priority' => 0,
 ], '2026-12-15', $tagMap, $nowUtc);
 assertSameValue('past', $pubPast['status'], 'Past event status');
 assertSameValue('2h', $pubPast['duration_label'], 'Duration label 2h');
+assertSameValue('', $pubPast['description'], 'Whitespace-only description normalizes to empty string');
 
 $pubFuture = PublicScheduleHelper::buildPublicEvent([
     'event_name' => 'Evening Show',
+    'description' => str_repeat('word ', 40),
     'start_time' => '2026-12-15 23:00:00',
     'end_time' => '2026-12-15 23:45:00',
     'priority' => 3,
 ], '2026-12-15', $tagMap, $nowUtc);
 assertSameValue('future', $pubFuture['status'], 'Future event status');
 assertSameValue('45m', $pubFuture['duration_label'], 'Duration label 45m');
+assertTrueValue(strpos($pubFuture['title_tooltip'], '…') !== false, 'Long description tooltip is truncated with ellipsis');
 
 $pubGap = PublicScheduleHelper::buildPublicEvent([
     'type' => 'default_gap',
     'event_name' => 'Default - Unscheduled',
+    'description' => 'Should not appear on gaps',
     'start_time' => '2026-12-15 05:00:00',
     'end_time' => '2026-12-15 05:00:30',
     'priority' => -1,
 ], '2026-12-15', $tagMap, $nowUtc);
 assertSameValue('gap', $pubGap['status'], 'Gap event status');
 assertSameValue('< 1m', $pubGap['duration_label'], 'Sub-minute duration label');
+assertSameValue('', $pubGap['description'], 'Gap event ignores description');
+
+// 6b. Description helper tests
+assertSameValue('', PublicScheduleHelper::normalizeDescription(null), 'Null description normalizes to empty string');
+assertSameValue("Line 1\nLine 2", PublicScheduleHelper::normalizeDescription("  Line 1\r\nLine 2  "), 'CRLF normalized and trimmed');
+assertSameValue('Hello world', PublicScheduleHelper::buildTooltipExcerpt("Hello\n\t  world", 50), 'Tooltip excerpt collapses whitespace');
+$longExcerpt = PublicScheduleHelper::buildTooltipExcerpt(str_repeat('a', 150), 20);
+assertSameValue(str_repeat('a', 19) . '…', $longExcerpt, 'Tooltip excerpt truncates at max length');
 
 // 7. groupEventsForView tests
 // 7a. Day view fills gaps chronologically
@@ -254,6 +316,8 @@ if ($scheduleSrc !== false) {
     assertTrueValue(strpos($scheduleSrc, '405') !== false, 'schedule.php enforces 405 Method Not Allowed');
     assertTrueValue(strpos($scheduleSrc, 'Allow: GET, HEAD') !== false, 'schedule.php sends Allow: GET, HEAD');
     assertTrueValue(strpos($scheduleSrc, 'closedby="any"') !== false, 'schedule.php uses closedby="any" on <dialog>');
+    assertTrueValue(strpos($scheduleSrc, 'publicDialogDescription') !== false, 'schedule.php includes dialog description element');
+    assertTrueValue(strpos($scheduleSrc, 'public-day-event-description') !== false, 'schedule.php renders day view descriptions');
 }
 
 echo "Summary: $passCount passed, $failCount failed\n";
