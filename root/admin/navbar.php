@@ -77,6 +77,7 @@ $user_id_nav = $_SESSION['user_id'] ?? 0;
                     <?php if (has_role('admin')): ?>
                         <a href="manage_tags.php"><i class="bi bi-tags"></i> Manage Tags</a>
                     <?php endif; ?>
+                    <a href="schedule.php" target="_blank" rel="noopener"><i class="bi bi-calendar3"></i> Public Schedule</a>
                     <div class="dropdown-divider"></div>
                     <a href="logout.php"><i class="bi bi-box-arrow-right"></i> Logout</a>
                 </div>

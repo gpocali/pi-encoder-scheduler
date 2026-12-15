@@ -64,6 +64,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         .btn { display: block; width: 100%; padding: 1em; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 1em; }
         .btn:hover { background-color: #0056b3; }
         .error { text-align: center; background: #f8d7da; color: #721c24; padding: 0.8em; border-radius: 4px; margin-bottom: 1em; }
+        .public-schedule-link { margin-top: 1.25em; padding-top: 1em; border-top: 1px solid #eee; text-align: center; font-size: 0.92em; }
+        .public-schedule-link a { color: #0056b3; text-decoration: none; font-weight: 600; }
+        .public-schedule-link a:hover { text-decoration: underline; }
     </style>
 </head>
 <body>
@@ -85,6 +88,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             </div>
             <button type="submit" class="btn">Login</button>
         </form>
+        <div class="public-schedule-link">
+            <a href="schedule.php">View Public Schedule (Read-Only) &rarr;</a>
+        </div>
     </div>
 </body>
 </html>

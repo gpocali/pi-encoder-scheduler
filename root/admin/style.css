@@ -2659,3 +2659,463 @@ a.asset-linked-event-name:hover {
 .asset-linked-event-empty[hidden] {
     display: none;
 }
+
+/* Public Read-Only Schedule */
+.public-header {
+    background: #000;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.public-header-inner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px 20px;
+    padding-block: 0.75rem;
+    padding-inline: 2em;
+}
+
+.public-header-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.public-readonly-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 14px;
+    background: #1b1b1f;
+    border: 1px solid var(--border-color);
+    color: #bbb;
+    font-size: 0.85em;
+}
+
+.public-login-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.public-schedule-main {
+    padding-block-start: 1.5em;
+}
+
+.public-live-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+    margin-block-end: 1.5em;
+}
+
+.public-live-pill {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 14px;
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    color: var(--text-color);
+    text-decoration: none;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.public-live-pill:hover {
+    background: #25252b;
+    border-color: #555;
+}
+
+.public-live-pill:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
+}
+
+.public-live-pill.is-live {
+    border-color: rgba(207, 102, 121, 0.55);
+}
+
+.public-live-pill.is-active-filter {
+    border-color: var(--accent-color);
+    background: rgba(187, 134, 252, 0.12);
+}
+
+.public-live-pill-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.public-live-channel {
+    font-size: 0.85em;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #bbb;
+}
+
+.public-live-show {
+    font-weight: 600;
+    color: #fff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.public-live-time {
+    font-size: 0.8em;
+    color: #aaa;
+}
+
+.public-controls {
+    margin-block-end: 1em;
+}
+
+.public-today-field {
+    justify-content: flex-end;
+}
+
+.public-today-btn {
+    height: 38px;
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+}
+
+.public-view-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    margin-block-end: 1em;
+}
+
+.public-view-tabs .view-tab {
+    position: relative;
+    flex: none;
+    white-space: nowrap;
+}
+
+.public-view-tabs .view-tab[aria-current="page"] {
+    color: #fff;
+}
+
+.public-view-tabs .view-tab[aria-current="page"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 0;
+    border-block-end: 3px solid var(--accent-color);
+}
+
+.public-view-tabs .view-tab:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: -2px;
+}
+
+.public-period-nav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-block-end: 14px;
+}
+
+.public-period-heading {
+    margin: 0;
+    font-size: clamp(1.1rem, 0.95rem + 0.7vw, 1.5rem);
+    text-align: center;
+}
+
+.public-day-list {
+    background: var(--card-bg);
+    padding: 1.25em;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+}
+
+.public-empty-note {
+    margin: 0;
+    color: #888;
+}
+
+.public-day-event {
+    gap: 12px;
+}
+
+.public-day-event-main {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.public-day-event-time-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 1.05em;
+}
+
+.public-day-event-title {
+    color: var(--accent-color);
+    font-weight: 600;
+    font-size: 1.05em;
+    margin-block: 4px;
+    word-break: break-word;
+}
+
+.public-day-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.9em;
+    color: #999;
+}
+
+.public-tag-list {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.public-duration-note {
+    color: #999;
+}
+
+.public-day-gap {
+    padding-block: 0.7em;
+    opacity: 0.65;
+}
+
+.public-day-gap-time {
+    font-size: 0.9em;
+    color: #aaa;
+}
+
+.public-day-gap-title {
+    font-size: 0.92em;
+    color: #888;
+}
+
+.public-badge-past {
+    background: #555;
+    color: #e0e0e0;
+}
+
+.public-week-wrap {
+    container-type: inline-size;
+}
+
+.public-week-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 10px;
+}
+
+@container (width < 980px) {
+    .public-week-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+@container (width < 640px) {
+    .public-week-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@container (width < 420px) {
+    .public-week-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.week-col.current-day-col {
+    border: 1px solid var(--accent-color);
+    box-shadow: inset 0 0 0 1px rgba(187, 134, 252, 0.25);
+}
+
+.public-week-col-header {
+    text-align: center;
+    font-weight: 700;
+    margin-block-end: 10px;
+    padding-block-end: 6px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.public-week-day-link {
+    color: var(--text-color);
+    text-decoration: none;
+}
+
+.public-week-day-link:hover {
+    color: var(--accent-color);
+    text-decoration: underline;
+}
+
+.public-week-empty {
+    margin: 0;
+    font-size: 0.85em;
+    color: #777;
+    text-align: center;
+    padding-block: 1em;
+}
+
+button.public-cal-event {
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
+    font-weight: normal;
+    line-height: 1.3;
+    border: none;
+    border-radius: 3px;
+}
+
+button.public-cal-event:hover {
+    background: #3e3e3e;
+    opacity: 1;
+}
+
+button.public-cal-event:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 1px;
+}
+
+.public-week-event {
+    padding: 6px 7px;
+    margin-block-end: 6px;
+}
+
+.public-week-event-time {
+    display: block;
+    font-weight: 700;
+    font-size: 0.92em;
+    color: #fff;
+}
+
+.public-week-event-name {
+    display: block;
+    margin-top: 2px;
+    word-break: break-word;
+}
+
+.public-cal-tags {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.82em;
+    color: #aaa;
+}
+
+.public-month-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+.public-calendar-grid {
+    min-inline-size: 760px;
+    border: none;
+}
+
+.public-cal-empty {
+    background: #1a1a1a;
+}
+
+.cal-day.current-day {
+    background: rgba(187, 134, 252, 0.08);
+    box-shadow: inset 0 0 0 1px rgba(187, 134, 252, 0.45);
+}
+
+.cal-day.current-day .public-cal-date-link {
+    color: var(--accent-color);
+    font-weight: 700;
+}
+
+.public-cal-date-link {
+    color: #999;
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.public-cal-date-link:hover {
+    color: var(--accent-color);
+    text-decoration: underline;
+}
+
+dialog.public-event-dialog {
+    inline-size: min(92dvw, 560px);
+    max-block-size: 85dvh;
+}
+
+dialog.public-event-dialog:modal {
+    overscroll-behavior: contain;
+}
+
+dialog.public-event-dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+
+.public-dialog-title {
+    margin: 0;
+    font-size: 1.2em;
+    word-break: break-word;
+}
+
+.public-dialog-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-block-end: 12px;
+}
+
+.public-detail-grid {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 10px 16px;
+    margin: 0 0 16px;
+}
+
+.public-detail-grid dt {
+    color: #999;
+    font-weight: 600;
+    font-size: 0.9em;
+}
+
+.public-detail-grid dd {
+    margin: 0;
+    color: var(--text-color);
+    word-break: break-word;
+}
+
+.public-detail-grid [hidden] {
+    display: none;
+}
+
+.public-dialog-footer {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-color);
+}
+
+@media (forced-colors: active) {
+    .public-view-tabs .view-tab[aria-current="page"]::after {
+        border-block-end-color: Highlight;
+    }
+
+    .public-live-pill.is-active-filter,
+    .cal-day.current-day,
+    .week-col.current-day-col {
+        border-color: Highlight;
+    }
+}
