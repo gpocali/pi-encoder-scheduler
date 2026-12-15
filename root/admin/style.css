@@ -51,11 +51,22 @@ nav .container {
 }
 
 .navbar-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
     font-size: 1.5em;
     font-weight: bold;
     color: #fff;
     text-decoration: none;
     line-height: 1;
+    white-space: nowrap;
+}
+
+.navbar-brand-logo {
+    height: 1.05em;
+    width: auto;
+    display: block;
+    flex-shrink: 0;
 }
 
 .navbar-nav {

@@ -13,7 +13,9 @@ $user_id_nav = $_SESSION['user_id'] ?? 0;
     <div class="container navbar-content">
         <div class="navbar-left">
             <a href="index.php" class="navbar-brand">
-                <i class="bi bi-broadcast"></i> WRHU Scheduler
+                <i class="bi bi-broadcast" aria-hidden="true"></i>
+                <img src="wrhu-logo.png" alt="WRHU" width="192" height="52" class="navbar-brand-logo">
+                <span>Scheduler</span>
             </a>
             <ul class="navbar-nav">
                 <li>
