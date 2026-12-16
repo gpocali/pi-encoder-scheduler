@@ -300,6 +300,8 @@ footer {
     box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
     border: 1px solid var(--border-color);
     position: relative;
+    display: flex;
+    flex-direction: column;
 }
 
 .monitor-thumb {
@@ -311,6 +313,9 @@ footer {
 
 .monitor-info {
     padding: 1em;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
 }
 
 .monitor-tag {
@@ -329,6 +334,92 @@ footer {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.monitor-next-event {
+    margin-top: auto;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.monitor-next-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.monitor-next-label {
+    font-size: 0.78em;
+    color: #999;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+
+.monitor-countdown {
+    font-variant-numeric: tabular-nums;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.92em;
+    font-weight: 700;
+    color: var(--secondary-color);
+    background: rgba(3, 218, 198, 0.12);
+    border: 1px solid rgba(3, 218, 198, 0.35);
+    padding: 2px 8px;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+.monitor-countdown.is-soon {
+    color: var(--warning-color);
+    background: rgba(255, 183, 77, 0.14);
+    border-color: rgba(255, 183, 77, 0.45);
+}
+
+.monitor-countdown.is-starting {
+    color: var(--error-color);
+    background: rgba(207, 102, 121, 0.16);
+    border-color: rgba(207, 102, 121, 0.5);
+}
+
+.monitor-countdown.is-empty {
+    color: #777;
+    background: #252525;
+    border-color: var(--border-color);
+}
+
+.monitor-next-details {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 0.84em;
+}
+
+.monitor-next-name {
+    color: var(--text-color);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+.monitor-next-time {
+    color: #999;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.monitor-next-empty {
+    color: #777;
+    font-style: italic;
 }
 
 .badge {
@@ -3195,7 +3286,8 @@ dialog.public-event-dialog::backdrop {
     .public-live-pill.is-active-filter,
     .cal-day.current-day,
     .week-col.current-day-col,
-    .public-dialog-description-section {
+    .public-dialog-description-section,
+    .monitor-countdown {
         border-color: Highlight;
     }
 }

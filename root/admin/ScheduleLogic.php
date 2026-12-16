@@ -1572,4 +1572,337 @@ class ScheduleLogic
             'recurrence_summary' => $item['recurrence_summary'],
         ];
     }
+
+    /**
+     * Resolve the next upcoming scheduled event segment for each requested tag,
+     * accounting for priority preemption, recurring series, and exceptions.
+     *
+     * @param int[] $tagIds
+     * @param array $oneOffRows
+     * @param array $recurringSeriesRows
+     * @param array $exceptions Map of "{$recurring_event_id}_{$original_start_time}" => true.
+     * @param array $tagNamesById Map of tag_id => tag_name.
+     * @param string|null $nowUtc Optional UTC timestamp ('Y-m-d H:i:s'); defaults to current UTC time.
+     * @param string $timezone Local timezone for recurring expansion and display formatting.
+     * @return array<int, ?array> Map of tag_id => next event metadata or null.
+     */
+    public static function findNextEventsByTag(
+        array $tagIds,
+        array $oneOffRows,
+        array $recurringSeriesRows,
+        array $exceptions = [],
+        array $tagNamesById = [],
+        ?string $nowUtc = null,
+        string $timezone = 'America/New_York'
+    ): array {
+        $results = [];
+        $cleanTagIds = [];
+        foreach ($tagIds as $rawTid) {
+            $tid = (int) $rawTid;
+            if ($tid > 0 && !isset($results[$tid])) {
+                $results[$tid] = null;
+                $cleanTagIds[] = $tid;
+            }
+        }
+        if (empty($cleanTagIds)) {
+            return [];
+        }
+
+        $tzUtc = new DateTimeZone('UTC');
+        $tzLocal = new DateTimeZone($timezone);
+        $nowStr = ($nowUtc !== null && $nowUtc !== '') ? $nowUtc : gmdate('Y-m-d H:i:s');
+        $nowDtUtc = new DateTimeImmutable($nowStr, $tzUtc);
+        $nowFormatted = $nowDtUtc->format('Y-m-d H:i:s');
+        $nowTs = $nowDtUtc->getTimestamp();
+        $nowLocal = $nowDtUtc->setTimezone($tzLocal);
+        $yesterdayLocal = $nowLocal->modify('-1 day')->format('Y-m-d');
+        $farHorizonLocalDate = $nowLocal->modify('+365 days')->format('Y-m-d');
+
+        $allowedSet = array_flip($cleanTagIds);
+
+        // Bucket active/upcoming one-offs per tag (keeping live rows for preemption context).
+        $oneOffsByTag = [];
+        $seenOneOffs = [];
+        foreach ($oneOffRows as $row) {
+            if (($row['type'] ?? '') === 'default_gap') {
+                continue;
+            }
+            $startStr = (string) ($row['start_time'] ?? '');
+            $endStr = (string) ($row['end_time'] ?? '');
+            if ($startStr === '' || $endStr === '') {
+                continue;
+            }
+            $startTs = strtotime($startStr . ' UTC');
+            $endTs = strtotime($endStr . ' UTC');
+            if ($startTs === false || $endTs === false || $startTs >= $endTs || $endStr <= $nowFormatted) {
+                continue;
+            }
+
+            $entryKey = self::resolveCanonicalEntryKey($row);
+            if ($entryKey === '') {
+                continue;
+            }
+
+            foreach (self::extractTagIds($row) as $tid) {
+                if (!isset($allowedSet[$tid])) {
+                    continue;
+                }
+                $dedupKey = $tid . '|' . $entryKey . '|' . $startStr . '|' . $endStr;
+                if (isset($seenOneOffs[$dedupKey])) {
+                    continue;
+                }
+                $seenOneOffs[$dedupKey] = true;
+
+                $norm = $row;
+                $norm['tag_id'] = $tid;
+                if (isset($tagNamesById[$tid])) {
+                    $norm['tag_name'] = $tagNamesById[$tid];
+                }
+                unset($norm['tag_ids']);
+                $oneOffsByTag[$tid][] = $norm;
+            }
+        }
+
+        // Bucket non-ended recurring series per tag.
+        $seriesByTag = [];
+        $seenSeries = [];
+        foreach ($recurringSeriesRows as $sRow) {
+            $sid = (int) ($sRow['id'] ?? 0);
+            if ($sid <= 0) {
+                continue;
+            }
+            $sStart = (string) ($sRow['start_date'] ?? '');
+            $sEnd = !empty($sRow['end_date']) ? (string) $sRow['end_date'] : '';
+            if ($sEnd !== '' && ($sEnd < $yesterdayLocal || ($sStart !== '' && $sEnd < $sStart))) {
+                continue;
+            }
+
+            foreach (self::extractTagIds($sRow) as $tid) {
+                if (!isset($allowedSet[$tid]) || isset($seenSeries[$tid . '|' . $sid])) {
+                    continue;
+                }
+                $seenSeries[$tid . '|' . $sid] = true;
+
+                $normSeries = $sRow;
+                $normSeries['tag_id'] = $tid;
+                if (isset($tagNamesById[$tid])) {
+                    $normSeries['tag_name'] = $tagNamesById[$tid];
+                }
+                unset($normSeries['tag_ids']);
+                $seriesByTag[$tid][] = $normSeries;
+            }
+        }
+
+        $resolveWindow = static function (
+            int $tid,
+            string $winStartUtc,
+            string $winEndUtc,
+            string $seriesExpandStartUtc,
+            array $tagOneOffs,
+            array $tagSeries
+        ) use ($nowTs, $exceptions, $tagNamesById, $timezone): ?array {
+            $candidates = [];
+            foreach ($tagOneOffs as $ev) {
+                if ($ev['start_time'] < $winEndUtc && $ev['end_time'] > $winStartUtc) {
+                    $candidates[] = $ev;
+                }
+            }
+
+            foreach ($tagSeries as $series) {
+                $insts = self::expandRecurringSeries($series, $seriesExpandStartUtc, $winEndUtc, $timezone);
+                foreach ($insts as $inst) {
+                    $excKey = $inst['recurring_event_id'] . '_' . $inst['start_time'];
+                    if (isset($exceptions[$excKey])) {
+                        continue;
+                    }
+                    $inst['tag_id'] = $tid;
+                    if (isset($tagNamesById[$tid])) {
+                        $inst['tag_name'] = $tagNamesById[$tid];
+                    }
+                    unset($inst['tag_ids']);
+                    $candidates[] = $inst;
+                }
+            }
+
+            if (empty($candidates)) {
+                return null;
+            }
+
+            $resolved = self::resolveSchedule($candidates, $tagNamesById);
+            $winEndTs = strtotime($winEndUtc . ' UTC');
+
+            foreach ($resolved as $seg) {
+                if (($seg['type'] ?? '') === 'default_gap') {
+                    continue;
+                }
+                $segStartTs = strtotime((string) ($seg['start_time'] ?? '') . ' UTC');
+                if ($segStartTs !== false && $segStartTs > $nowTs && $segStartTs < $winEndTs) {
+                    return $seg;
+                }
+            }
+
+            return null;
+        };
+
+        $windowDays = [14, 60, 366];
+
+        foreach ($cleanTagIds as $tid) {
+            $tagOneOffs = $oneOffsByTag[$tid] ?? [];
+            $tagSeries = $seriesByTag[$tid] ?? [];
+            if (empty($tagOneOffs) && empty($tagSeries)) {
+                continue;
+            }
+
+            $matchedSegment = null;
+            foreach ($windowDays as $days) {
+                $winEndUtc = $nowDtUtc->modify('+' . $days . ' days')->format('Y-m-d H:i:s');
+                $matchedSegment = $resolveWindow($tid, $nowFormatted, $winEndUtc, $nowFormatted, $tagOneOffs, $tagSeries);
+                if ($matchedSegment !== null) {
+                    break;
+                }
+            }
+
+            // Fallback for events scheduled more than 1 year in the future.
+            if ($matchedSegment === null) {
+                $farStartUtc = null;
+                foreach ($tagOneOffs as $ev) {
+                    if ($ev['start_time'] > $nowFormatted && ($farStartUtc === null || $ev['start_time'] < $farStartUtc)) {
+                        $farStartUtc = $ev['start_time'];
+                    }
+                }
+                foreach ($tagSeries as $series) {
+                    $sDate = (string) ($series['start_date'] ?? '');
+                    if ($sDate !== '' && $sDate > $farHorizonLocalDate) {
+                        $seriesStartUtc = (new DateTimeImmutable($sDate . ' 00:00:00', $tzLocal))
+                            ->setTimezone($tzUtc)
+                            ->format('Y-m-d H:i:s');
+                        if ($seriesStartUtc > $nowFormatted && ($farStartUtc === null || $seriesStartUtc < $farStartUtc)) {
+                            $farStartUtc = $seriesStartUtc;
+                        }
+                    }
+                }
+
+                if ($farStartUtc !== null) {
+                    $farStartDt = new DateTimeImmutable($farStartUtc, $tzUtc);
+                    $farEndUtc = $farStartDt->modify('+14 days')->format('Y-m-d H:i:s');
+                    $seriesExpandStartUtc = $farStartDt->modify('-1 day')->format('Y-m-d H:i:s');
+                    $matchedSegment = $resolveWindow($tid, $farStartUtc, $farEndUtc, $seriesExpandStartUtc, $tagOneOffs, $tagSeries);
+                }
+            }
+
+            if ($matchedSegment === null) {
+                continue;
+            }
+
+            $startUtcDt = new DateTimeImmutable((string) $matchedSegment['start_time'], $tzUtc);
+            $startTs = $startUtcDt->getTimestamp();
+            $remainingSeconds = max(0, $startTs - $nowTs);
+
+            $results[$tid] = [
+                'tag_id' => $tid,
+                'tag_name' => $tagNamesById[$tid] ?? (string) ($matchedSegment['tag_name'] ?? ''),
+                'event_name' => (string) ($matchedSegment['event_name'] ?? ''),
+                'start_time' => (string) $matchedSegment['start_time'],
+                'end_time' => (string) $matchedSegment['end_time'],
+                'start_ts' => $startTs,
+                'start_iso_utc' => $startUtcDt->format('Y-m-d\TH:i:s\Z'),
+                'priority' => (int) ($matchedSegment['priority'] ?? 0),
+                'is_generated' => !empty($matchedSegment['is_generated']),
+                'is_modified' => !empty($matchedSegment['is_modified']),
+                'remaining_seconds' => $remainingSeconds,
+                'start_local_label' => self::formatNextEventTimeLabel((string) $matchedSegment['start_time'], $timezone, $nowFormatted),
+                'initial_countdown_text' => self::formatCountdownDuration($remainingSeconds),
+                'initial_iso_duration' => self::formatIsoDuration($remainingSeconds),
+            ];
+        }
+
+        return $results;
+    }
+
+    /**
+     * Format a UTC event start timestamp as a concise local Eastern label.
+     */
+    public static function formatNextEventTimeLabel(
+        string $startUtc,
+        string $timezone = 'America/New_York',
+        ?string $nowUtc = null
+    ): string {
+        $tzUtc = new DateTimeZone('UTC');
+        $tzLocal = new DateTimeZone($timezone);
+
+        $startLocal = (new DateTimeImmutable($startUtc, $tzUtc))->setTimezone($tzLocal);
+        $nowLocal = ($nowUtc !== null && $nowUtc !== '')
+            ? (new DateTimeImmutable($nowUtc, $tzUtc))->setTimezone($tzLocal)
+            : new DateTimeImmutable('now', $tzLocal);
+
+        $todayStr = $nowLocal->format('Y-m-d');
+        $tomorrowStr = $nowLocal->modify('+1 day')->format('Y-m-d');
+        $startDateStr = $startLocal->format('Y-m-d');
+
+        if ($startDateStr === $todayStr) {
+            return 'Today, ' . $startLocal->format('g:i A');
+        }
+        if ($startDateStr === $tomorrowStr) {
+            return 'Tomorrow, ' . $startLocal->format('g:i A');
+        }
+        if ($startLocal->format('Y') === $nowLocal->format('Y')) {
+            return $startLocal->format('D, M j, g:i A');
+        }
+        return $startLocal->format('D, M j, Y, g:i A');
+    }
+
+    /**
+     * Format remaining seconds as a compact digital countdown string (e.g. "01:23:45" or "2d, 03:04:05").
+     */
+    public static function formatCountdownDuration(int $seconds): string
+    {
+        if ($seconds <= 0) {
+            return 'Starting now';
+        }
+        $days = intdiv($seconds, 86400);
+        $rem = $seconds % 86400;
+        $hours = intdiv($rem, 3600);
+        $rem %= 3600;
+        $minutes = intdiv($rem, 60);
+        $secs = $rem % 60;
+
+        if ($days > 0) {
+            return sprintf('%dd, %02d:%02d:%02d', $days, $hours, $minutes, $secs);
+        }
+        return sprintf('%02d:%02d:%02d', $hours, $minutes, $secs);
+    }
+
+    /**
+     * Format remaining seconds as a valid ISO 8601 duration string (e.g. "P2DT3H4M5S", "P2D", "PT45S").
+     */
+    public static function formatIsoDuration(int $seconds): string
+    {
+        if ($seconds <= 0) {
+            return 'PT0S';
+        }
+        $days = intdiv($seconds, 86400);
+        $rem = $seconds % 86400;
+        $hours = intdiv($rem, 3600);
+        $rem %= 3600;
+        $minutes = intdiv($rem, 60);
+        $secs = $rem % 60;
+
+        $iso = 'P';
+        if ($days > 0) {
+            $iso .= $days . 'D';
+        }
+        if ($hours > 0 || $minutes > 0 || $secs > 0) {
+            $iso .= 'T';
+            if ($hours > 0) {
+                $iso .= $hours . 'H';
+            }
+            if ($minutes > 0) {
+                $iso .= $minutes . 'M';
+            }
+            if ($secs > 0) {
+                $iso .= $secs . 'S';
+            }
+        }
+        return $iso;
+    }
 }

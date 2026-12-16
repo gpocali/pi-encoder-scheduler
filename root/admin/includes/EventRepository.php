@@ -586,6 +586,102 @@ class EventRepository
         );
     }
 
+    /**
+     * Resolve the next upcoming event (after $nowUtc) for each requested tag ID,
+     * accounting for priority preemption, recurring series, and exceptions.
+     *
+     * @param int[] $tagIds
+     * @param string|null $nowUtc Optional UTC timestamp ('Y-m-d H:i:s').
+     * @return array<int, ?array> Map of tag_id => next event metadata or null.
+     */
+    public function getNextEventsByTag(array $tagIds, ?string $nowUtc = null): array
+    {
+        $cleanIds = [];
+        foreach ($tagIds as $tid) {
+            $intTid = (int) $tid;
+            if ($intTid > 0) {
+                $cleanIds[$intTid] = $intTid;
+            }
+        }
+        $cleanIds = array_values($cleanIds);
+        if (empty($cleanIds)) {
+            return [];
+        }
+
+        $tzUtc = new DateTimeZone('UTC');
+        $tzLocal = new DateTimeZone('America/New_York');
+        $nowUtc = ($nowUtc !== null && $nowUtc !== '') ? $nowUtc : gmdate('Y-m-d H:i:s');
+        $yesterdayLocal = (new DateTimeImmutable($nowUtc, $tzUtc))
+            ->setTimezone($tzLocal)
+            ->modify('-1 day')
+            ->format('Y-m-d');
+
+        $placeholders = implode(',', array_fill(0, count($cleanIds), '?'));
+
+        $sqlOneOff = "
+            SELECT e.id, e.event_name, e.start_time, e.end_time, e.priority,
+                   e.is_exception, e.recurring_event_id, e.original_start_time,
+                   COALESCE(et.tag_id, e.tag_id) AS tag_id, t.tag_name
+            FROM events e
+            LEFT JOIN event_tags et ON e.id = et.event_id
+            JOIN tags t ON t.id = COALESCE(et.tag_id, e.tag_id)
+            WHERE e.end_time > ?
+              AND COALESCE(et.tag_id, e.tag_id) IN ($placeholders)
+        ";
+        $stmtOneOff = $this->pdo->prepare($sqlOneOff);
+        $stmtOneOff->execute(array_merge([$nowUtc], $cleanIds));
+        $oneOffRows = $stmtOneOff->fetchAll(PDO::FETCH_ASSOC);
+
+        $sqlRecur = "
+            SELECT re.id, re.event_name, re.start_time, re.duration, re.start_date, re.end_date,
+                   re.recurrence_type, re.recurrence_days, re.priority,
+                   ret.tag_id, t.tag_name
+            FROM recurring_events re
+            JOIN recurring_event_tags ret ON re.id = ret.recurring_event_id
+            JOIN tags t ON ret.tag_id = t.id
+            WHERE (re.end_date IS NULL OR (re.end_date >= ? AND re.end_date >= re.start_date))
+              AND ret.tag_id IN ($placeholders)
+        ";
+        $stmtRecur = $this->pdo->prepare($sqlRecur);
+        $stmtRecur->execute(array_merge([$yesterdayLocal], $cleanIds));
+        $recurringRows = $stmtRecur->fetchAll(PDO::FETCH_ASSOC);
+
+        $exceptions = [];
+        $seriesIds = [];
+        foreach ($recurringRows as $r) {
+            $sid = (int) ($r['id'] ?? 0);
+            if ($sid > 0) {
+                $seriesIds[$sid] = $sid;
+            }
+        }
+
+        if (!empty($seriesIds)) {
+            $idList = array_values($seriesIds);
+            $excPlaceholders = implode(',', array_fill(0, count($idList), '?'));
+            $sqlExc = "
+                SELECT recurring_event_id, original_start_time
+                FROM events
+                WHERE is_exception = 1
+                  AND recurring_event_id IN ($excPlaceholders)
+                  AND original_start_time IS NOT NULL
+            ";
+            $stmtExc = $this->pdo->prepare($sqlExc);
+            $stmtExc->execute($idList);
+            while ($row = $stmtExc->fetch(PDO::FETCH_ASSOC)) {
+                $exceptions[$row['recurring_event_id'] . '_' . $row['original_start_time']] = true;
+            }
+        }
+
+        return ScheduleLogic::findNextEventsByTag(
+            $cleanIds,
+            $oneOffRows,
+            $recurringRows,
+            $exceptions,
+            $this->getTagNamesById(),
+            $nowUtc
+        );
+    }
+
     // --- Private Helpers ---
 
     private function fetchOneOffEvents($start, $end, $tagId, $groupByEvent = true)

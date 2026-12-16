@@ -380,15 +380,21 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 // --- LIVE MONITOR DATA ---
 $live_status = [];
 $repo = new EventRepository($pdo);
+$dashboard_now_utc = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+$dashboard_now_utc_str = $dashboard_now_utc->format('Y-m-d H:i:s');
+$dashboard_now_iso_utc = $dashboard_now_utc->format('Y-m-d\TH:i:s\Z');
+$next_events_by_tag = $repo->getNextEventsByTag($allowed_tag_ids, $dashboard_now_utc_str);
 
 foreach ($tags as $tag) {
     $live_event = $repo->getCurrentEvent($tag['tag_name']);
+    $next_event = $next_events_by_tag[(int) $tag['id']] ?? null;
 
     if ($live_event) {
         $live_status[$tag['id']] = [
             'type' => 'event',
             'data' => $live_event,
-            'tag_name' => $tag['tag_name']
+            'tag_name' => $tag['tag_name'],
+            'next_event' => $next_event
         ];
     } else {
         // Fallback to default
@@ -403,7 +409,8 @@ foreach ($tags as $tag) {
         $live_status[$tag['id']] = [
             'type' => 'default',
             'data' => $def_asset,
-            'tag_name' => $tag['tag_name']
+            'tag_name' => $tag['tag_name'],
+            'next_event' => $next_event
         ];
     }
 }
@@ -568,13 +575,23 @@ foreach ($schedule_conflicts as $sc) {
     <link rel="stylesheet" href="style.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script>
-        // Auto-refresh every 60 seconds to update Live Monitor (paused when viewing stats modal or editing search/filters)
-        setTimeout(function autoReload() {
+        function isDashboardBusy() {
             var statsModal = document.getElementById('eventStatsModal');
+            var uploadModal = document.getElementById('globalUploadModal');
+            var previewModal = document.getElementById('previewModal');
+            if ((statsModal && statsModal.style.display === 'block')
+                || (uploadModal && uploadModal.style.display === 'block')
+                || (previewModal && previewModal.style.display === 'block')) {
+                return true;
+            }
             var filterForm = document.getElementById('list-filter-form');
             var activeEl = document.activeElement;
-            var isEditingFilter = filterForm && activeEl && filterForm.contains(activeEl) && /^(INPUT|SELECT|TEXTAREA)$/.test(activeEl.tagName);
-            if ((statsModal && statsModal.style.display === 'block') || isEditingFilter) {
+            return !!(filterForm && activeEl && filterForm.contains(activeEl) && /^(INPUT|SELECT|TEXTAREA)$/.test(activeEl.tagName));
+        }
+
+        // Auto-refresh every 60 seconds to update Live Monitor (paused when viewing modals or editing search/filters)
+        setTimeout(function autoReload() {
+            if (isDashboardBusy()) {
                 setTimeout(autoReload, 30000);
                 return;
             }
@@ -702,7 +719,7 @@ foreach ($schedule_conflicts as $sc) {
 
         <!-- Live Monitor -->
         <h2 style="margin-top:0;">Live Monitor</h2>
-        <div class="live-monitor">
+        <div class="live-monitor" data-server-now="<?php echo htmlspecialchars($dashboard_now_iso_utc, ENT_QUOTES); ?>">
             <?php foreach ($live_status as $tag_id => $status): ?>
                 <div class="monitor-card">
                     <?php
@@ -738,7 +755,7 @@ foreach ($schedule_conflicts as $sc) {
                         <div class="monitor-title">
                             <?php echo $asset ? htmlspecialchars($is_live ? $asset['event_name'] : $asset['filename_original']) : 'Nothing Scheduled'; ?>
                         </div>
-                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
                             <span class="badge <?php echo $is_live ? 'badge-live' : 'badge-default'; ?>">
                                 <?php echo $is_live ? 'LIVE' : 'DEFAULT'; ?>
                             </span>
@@ -760,6 +777,41 @@ foreach ($schedule_conflicts as $sc) {
                                             style="background:var(--error-color); color:#fff; border:none; border-radius:4px; padding:4px 8px; cursor:pointer; font-size:0.8em;">End
                                             Now</button>
                                     </form>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                        <?php $next_event = $status['next_event'] ?? null; ?>
+                        <div class="monitor-next-event">
+                            <?php if ($next_event !== null):
+                                $rem_sec = (int) $next_event['remaining_seconds'];
+                                $cd_classes = 'monitor-countdown';
+                                if ($rem_sec <= 0) {
+                                    $cd_classes .= ' is-starting';
+                                } elseif ($rem_sec <= 300) {
+                                    $cd_classes .= ' is-soon';
+                                }
+                                $cd_aria = 'Time until next event on ' . $status['tag_name'] . ': ' . $next_event['event_name'];
+                                ?>
+                                <div class="monitor-next-header">
+                                    <span class="monitor-next-label"><i class="bi bi-clock" aria-hidden="true"></i> Next Event</span>
+                                    <time class="<?php echo $cd_classes; ?>"
+                                        data-countdown-target="<?php echo htmlspecialchars($next_event['start_iso_utc'], ENT_QUOTES); ?>"
+                                        data-tag-name="<?php echo htmlspecialchars($status['tag_name'], ENT_QUOTES); ?>"
+                                        datetime="<?php echo htmlspecialchars($next_event['initial_iso_duration'], ENT_QUOTES); ?>"
+                                        aria-label="<?php echo htmlspecialchars($cd_aria, ENT_QUOTES); ?>"><?php echo htmlspecialchars($next_event['initial_countdown_text']); ?></time>
+                                </div>
+                                <div class="monitor-next-details">
+                                    <span class="monitor-next-name"
+                                        title="<?php echo htmlspecialchars($next_event['event_name'], ENT_QUOTES); ?>"><?php echo htmlspecialchars($next_event['event_name']); ?></span>
+                                    <span class="monitor-next-time"><?php echo htmlspecialchars($next_event['start_local_label']); ?></span>
+                                </div>
+                            <?php else: ?>
+                                <div class="monitor-next-header">
+                                    <span class="monitor-next-label"><i class="bi bi-clock" aria-hidden="true"></i> Next Event</span>
+                                    <span class="monitor-countdown is-empty">--:--:--</span>
+                                </div>
+                                <div class="monitor-next-details">
+                                    <span class="monitor-next-empty">No upcoming events scheduled</span>
                                 </div>
                             <?php endif; ?>
                         </div>
@@ -2070,6 +2122,194 @@ foreach ($schedule_conflicts as $sc) {
                 loadingEl.style.display = 'none';
             }
         }
+
+        // Live Monitor Per-Tag Next-Event Countdown (Temporal + Intl.DurationFormat with fallback)
+        (async function initMonitorCountdowns() {
+            const clientAnchorMs = Date.now();
+            const monitorEl = document.querySelector('.live-monitor[data-server-now]');
+            const countdownEls = Array.from(document.querySelectorAll('.monitor-countdown[data-countdown-target]'));
+            if (!monitorEl || countdownEls.length === 0) {
+                return;
+            }
+
+            const stationTz = 'America/New_York';
+            const serverNowIso = monitorEl.dataset.serverNow || '';
+
+            if (typeof globalThis.Temporal === 'undefined') {
+                try {
+                    const mod = await import('https://esm.sh/temporal-polyfill');
+                    if (mod && mod.Temporal) {
+                        globalThis.Temporal = mod.Temporal;
+                    }
+                } catch (err) {
+                    // Offline or restricted environments fall back cleanly below.
+                }
+            }
+
+            const hasTemporal = typeof globalThis.Temporal !== 'undefined';
+            let clockOffsetMs = 0;
+            if (serverNowIso) {
+                if (hasTemporal) {
+                    try {
+                        clockOffsetMs = Temporal.Instant.from(serverNowIso).epochMilliseconds - clientAnchorMs;
+                    } catch (e) {
+                        clockOffsetMs = 0;
+                    }
+                } else {
+                    const parsedMs = Date.parse(serverNowIso);
+                    if (Number.isFinite(parsedMs)) {
+                        clockOffsetMs = parsedMs - clientAnchorMs;
+                    }
+                }
+            }
+
+            const durationFormatOpts = {
+                style: 'digital',
+                days: 'narrow',
+                hours: '2-digit',
+                hoursDisplay: 'always',
+                minutes: '2-digit',
+                seconds: '2-digit'
+            };
+            const durationFormatter = (typeof Intl !== 'undefined' && typeof Intl.DurationFormat === 'function')
+                ? new Intl.DurationFormat('en-US', durationFormatOpts)
+                : null;
+
+            function pad2(n) {
+                return String(Math.max(0, n)).padStart(2, '0');
+            }
+
+            function formatPlainParts(days, hours, minutes, seconds) {
+                if (durationFormatter) {
+                    return durationFormatter.format({ days, hours, minutes, seconds });
+                }
+                const hhmmss = `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)}`;
+                return days > 0 ? `${days}d, ${hhmmss}` : hhmmss;
+            }
+
+            function buildIsoDuration(days, hours, minutes, seconds) {
+                let iso = 'P';
+                if (days > 0) {
+                    iso += `${days}D`;
+                }
+                if (hours > 0 || minutes > 0 || seconds > 0) {
+                    iso += 'T';
+                    if (hours > 0) iso += `${hours}H`;
+                    if (minutes > 0) iso += `${minutes}M`;
+                    if (seconds > 0) iso += `${seconds}S`;
+                }
+                return iso === 'P' ? 'PT0S' : iso;
+            }
+
+            const targets = countdownEls.map(el => {
+                const targetIso = el.dataset.countdownTarget || '';
+                let targetZdt = null;
+                if (hasTemporal && targetIso) {
+                    try {
+                        targetZdt = Temporal.Instant.from(targetIso).toZonedDateTimeISO(stationTz);
+                    } catch (e) {
+                        targetZdt = null;
+                    }
+                }
+                const targetEpochMs = Date.parse(targetIso);
+                return { el, targetZdt, targetEpochMs };
+            }).filter(item => item.targetZdt !== null || Number.isFinite(item.targetEpochMs));
+
+            if (targets.length === 0) {
+                return;
+            }
+
+            const fiveMinDuration = hasTemporal ? Temporal.Duration.from({ minutes: 5 }) : null;
+            let reloadScheduled = false;
+
+            function scheduleCountdownReload() {
+                if (reloadScheduled) {
+                    return;
+                }
+                reloadScheduled = true;
+                setTimeout(function attemptReload() {
+                    if (typeof isDashboardBusy === 'function' && isDashboardBusy()) {
+                        setTimeout(attemptReload, 5000);
+                        return;
+                    }
+                    window.location.reload();
+                }, 1500);
+            }
+
+            function updateCountdowns() {
+                const syncedNowMs = Date.now() + clockOffsetMs;
+                const nowZdt = hasTemporal
+                    ? Temporal.Instant.fromEpochMilliseconds(Math.trunc(syncedNowMs)).toZonedDateTimeISO(stationTz)
+                    : null;
+
+                for (const entry of targets) {
+                    const { el } = entry;
+                    if (nowZdt && entry.targetZdt) {
+                        if (Temporal.ZonedDateTime.compare(nowZdt, entry.targetZdt) >= 0) {
+                            el.textContent = 'Starting now';
+                            el.dateTime = 'PT0S';
+                            el.classList.remove('is-soon');
+                            el.classList.add('is-starting');
+                            scheduleCountdownReload();
+                            continue;
+                        }
+
+                        const remaining = nowZdt.until(entry.targetZdt, {
+                            largestUnit: 'day',
+                            smallestUnit: 'second',
+                            roundingMode: 'ceil'
+                        });
+
+                        if (remaining.sign <= 0) {
+                            el.textContent = 'Starting now';
+                            el.dateTime = 'PT0S';
+                            el.classList.remove('is-soon');
+                            el.classList.add('is-starting');
+                            scheduleCountdownReload();
+                            continue;
+                        }
+
+                        el.textContent = durationFormatter
+                            ? durationFormatter.format(remaining)
+                            : formatPlainParts(remaining.days, remaining.hours, remaining.minutes, remaining.seconds);
+                        el.dateTime = remaining.toString();
+
+                        const isSoon = Temporal.Duration.compare(remaining, fiveMinDuration, { relativeTo: nowZdt }) <= 0;
+                        el.classList.remove('is-starting');
+                        el.classList.toggle('is-soon', isSoon);
+                    } else if (Number.isFinite(entry.targetEpochMs)) {
+                        const remSeconds = Math.ceil((entry.targetEpochMs - syncedNowMs) / 1000);
+                        if (remSeconds <= 0) {
+                            el.textContent = 'Starting now';
+                            el.dateTime = 'PT0S';
+                            el.classList.remove('is-soon');
+                            el.classList.add('is-starting');
+                            scheduleCountdownReload();
+                            continue;
+                        }
+
+                        const days = Math.floor(remSeconds / 86400);
+                        const rem = remSeconds % 86400;
+                        const hours = Math.floor(rem / 3600);
+                        const minutes = Math.floor((rem % 3600) / 60);
+                        const seconds = rem % 60;
+
+                        el.textContent = formatPlainParts(days, hours, minutes, seconds);
+                        el.dateTime = buildIsoDuration(days, hours, minutes, seconds);
+                        el.classList.remove('is-starting');
+                        el.classList.toggle('is-soon', remSeconds <= 300);
+                    }
+                }
+            }
+
+            updateCountdowns();
+            setInterval(updateCountdowns, 1000);
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) {
+                    updateCountdowns();
+                }
+            });
+        })();
     </script>
 </body>
 
