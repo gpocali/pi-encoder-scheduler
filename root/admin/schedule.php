@@ -55,7 +55,6 @@ $nextUrl = PublicScheduleHelper::buildQueryUrl('schedule.php', [
 ]);
 $todayUrl = PublicScheduleHelper::buildQueryUrl('schedule.php', [
     'view' => $view,
-    'date' => $todayDate,
     'tag_id' => $filterTag,
 ]);
 

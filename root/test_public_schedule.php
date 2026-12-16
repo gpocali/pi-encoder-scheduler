@@ -63,6 +63,23 @@ assertSameValue(null, PublicScheduleHelper::normalizeTagId('', $validTagIds), 'E
 assertSameValue(null, PublicScheduleHelper::normalizeTagId(null, $validTagIds), 'Null tag_id returns null');
 assertSameValue(null, PublicScheduleHelper::normalizeTagId(['1'], $validTagIds), 'Array tag_id rejected');
 
+// 3b. buildQueryUrl tests
+assertSameValue(
+    'schedule.php?view=day',
+    PublicScheduleHelper::buildQueryUrl('schedule.php', ['view' => 'day', 'date' => null, 'tag_id' => null]),
+    'buildQueryUrl omits null date and tag_id parameters'
+);
+assertSameValue(
+    'schedule.php?view=week&tag_id=2',
+    PublicScheduleHelper::buildQueryUrl('schedule.php', ['view' => 'week', 'tag_id' => 2]),
+    'buildQueryUrl preserves view and tag_id when date is omitted'
+);
+assertSameValue(
+    'schedule.php',
+    PublicScheduleHelper::buildQueryUrl('schedule.php', ['view' => null, 'date' => '', 'tag_id' => null]),
+    'buildQueryUrl returns bare path when all parameters are null or empty'
+);
+
 // 4. computePeriodMeta tests
 // 4a. Day view (EST in Dec = UTC-5)
 $dayEst = PublicScheduleHelper::computePeriodMeta('day', '2026-12-15', '2026-12-15');
@@ -318,6 +335,13 @@ if ($scheduleSrc !== false) {
     assertTrueValue(strpos($scheduleSrc, 'closedby="any"') !== false, 'schedule.php uses closedby="any" on <dialog>');
     assertTrueValue(strpos($scheduleSrc, 'publicDialogDescription') !== false, 'schedule.php includes dialog description element');
     assertTrueValue(strpos($scheduleSrc, 'public-day-event-description') !== false, 'schedule.php renders day view descriptions');
+    $todayUrlMatched = preg_match('/\$todayUrl\s*=\s*PublicScheduleHelper::buildQueryUrl\((.*?)\);/s', $scheduleSrc, $todayUrlMatch) === 1;
+    assertTrueValue($todayUrlMatched, 'schedule.php builds $todayUrl via PublicScheduleHelper::buildQueryUrl');
+    if ($todayUrlMatched) {
+        assertTrueValue(strpos($todayUrlMatch[1], "'date'") === false, '$todayUrl omits date parameter so schedule advances automatically after midnight');
+        assertTrueValue(strpos($todayUrlMatch[1], "'view'") !== false, '$todayUrl preserves view parameter');
+        assertTrueValue(strpos($todayUrlMatch[1], "'tag_id'") !== false, '$todayUrl preserves tag_id parameter');
+    }
 }
 
 // 9. Default landing page routing assertions (nginx_default.conf + index.php fallback)
