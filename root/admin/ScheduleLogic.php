@@ -1731,13 +1731,79 @@ class ScheduleLogic
             $resolved = self::resolveSchedule($candidates, $tagNamesById);
             $winEndTs = strtotime($winEndUtc . ' UTC');
 
+            $sortByLivePrecedence = static function (array $a, array $b): int {
+                $pA = (int) ($a['priority'] ?? 0);
+                $pB = (int) ($b['priority'] ?? 0);
+                if ($pA !== $pB) {
+                    return $pB <=> $pA;
+                }
+                return strcmp((string) ($a['start_time'] ?? ''), (string) ($b['start_time'] ?? ''));
+            };
+
+            // Step A: Check if a scheduled segment is currently active at $nowTs.
+            $activeSegments = [];
+            foreach ($resolved as $seg) {
+                if (($seg['type'] ?? '') === 'default_gap') {
+                    continue;
+                }
+                $segStartTs = strtotime((string) ($seg['start_time'] ?? '') . ' UTC');
+                $segEndTs = strtotime((string) ($seg['end_time'] ?? '') . ' UTC');
+                if ($segStartTs !== false && $segEndTs !== false && $segStartTs <= $nowTs && $segEndTs > $nowTs) {
+                    $activeSegments[] = $seg;
+                }
+            }
+
+            if (!empty($activeSegments)) {
+                usort($activeSegments, $sortByLivePrecedence);
+                $activeSeg = $activeSegments[0];
+                $activeEndTs = strtotime((string) $activeSeg['end_time'] . ' UTC');
+
+                // Wait for a larger window if the live segment ends at or beyond this window boundary.
+                if ($activeEndTs === false || $activeEndTs >= $winEndTs) {
+                    return null;
+                }
+
+                // Check whether another scheduled segment takes over immediately at $activeEndTs.
+                $atEndSegments = [];
+                foreach ($resolved as $seg) {
+                    if (($seg['type'] ?? '') === 'default_gap') {
+                        continue;
+                    }
+                    $segStartTs = strtotime((string) ($seg['start_time'] ?? '') . ' UTC');
+                    $segEndTs = strtotime((string) ($seg['end_time'] ?? '') . ' UTC');
+                    if ($segStartTs !== false && $segEndTs !== false && $segStartTs <= $activeEndTs && $segEndTs > $activeEndTs) {
+                        $atEndSegments[] = $seg;
+                    }
+                }
+
+                if (!empty($atEndSegments)) {
+                    usort($atEndSegments, $sortByLivePrecedence);
+                    return [
+                        'change_type' => 'event_start',
+                        'change_time' => gmdate('Y-m-d H:i:s', $activeEndTs),
+                        'segment' => $atEndSegments[0],
+                    ];
+                }
+
+                return [
+                    'change_type' => 'event_end',
+                    'change_time' => (string) $activeSeg['end_time'],
+                    'segment' => $activeSeg,
+                ];
+            }
+
+            // Step B: Tag is currently on Default — find the next scheduled event start.
             foreach ($resolved as $seg) {
                 if (($seg['type'] ?? '') === 'default_gap') {
                     continue;
                 }
                 $segStartTs = strtotime((string) ($seg['start_time'] ?? '') . ' UTC');
                 if ($segStartTs !== false && $segStartTs > $nowTs && $segStartTs < $winEndTs) {
-                    return $seg;
+                    return [
+                        'change_type' => 'event_start',
+                        'change_time' => (string) $seg['start_time'],
+                        'segment' => $seg,
+                    ];
                 }
             }
 
@@ -1753,21 +1819,24 @@ class ScheduleLogic
                 continue;
             }
 
-            $matchedSegment = null;
+            $match = null;
             foreach ($windowDays as $days) {
                 $winEndUtc = $nowDtUtc->modify('+' . $days . ' days')->format('Y-m-d H:i:s');
-                $matchedSegment = $resolveWindow($tid, $nowFormatted, $winEndUtc, $nowFormatted, $tagOneOffs, $tagSeries);
-                if ($matchedSegment !== null) {
+                $match = $resolveWindow($tid, $nowFormatted, $winEndUtc, $nowFormatted, $tagOneOffs, $tagSeries);
+                if ($match !== null) {
                     break;
                 }
             }
 
-            // Fallback for events scheduled more than 1 year in the future.
-            if ($matchedSegment === null) {
+            // Fallback for events scheduled or ending more than 1 year in the future.
+            if ($match === null) {
                 $farStartUtc = null;
                 foreach ($tagOneOffs as $ev) {
-                    if ($ev['start_time'] > $nowFormatted && ($farStartUtc === null || $ev['start_time'] < $farStartUtc)) {
-                        $farStartUtc = $ev['start_time'];
+                    $candTime = ($ev['start_time'] > $nowFormatted)
+                        ? $ev['start_time']
+                        : (($ev['end_time'] > $nowFormatted) ? $ev['end_time'] : null);
+                    if ($candTime !== null && ($farStartUtc === null || $candTime < $farStartUtc)) {
+                        $farStartUtc = $candTime;
                     }
                 }
                 foreach ($tagSeries as $series) {
@@ -1784,34 +1853,49 @@ class ScheduleLogic
 
                 if ($farStartUtc !== null) {
                     $farStartDt = new DateTimeImmutable($farStartUtc, $tzUtc);
+                    $farWinStartCandidate = $farStartDt->modify('-1 second')->format('Y-m-d H:i:s');
+                    $farWinStart = ($farWinStartCandidate > $nowFormatted) ? $farWinStartCandidate : $nowFormatted;
                     $farEndUtc = $farStartDt->modify('+14 days')->format('Y-m-d H:i:s');
                     $seriesExpandStartUtc = $farStartDt->modify('-1 day')->format('Y-m-d H:i:s');
-                    $matchedSegment = $resolveWindow($tid, $farStartUtc, $farEndUtc, $seriesExpandStartUtc, $tagOneOffs, $tagSeries);
+                    $match = $resolveWindow($tid, $farWinStart, $farEndUtc, $seriesExpandStartUtc, $tagOneOffs, $tagSeries);
                 }
             }
 
-            if ($matchedSegment === null) {
+            if ($match === null) {
                 continue;
             }
 
-            $startUtcDt = new DateTimeImmutable((string) $matchedSegment['start_time'], $tzUtc);
-            $startTs = $startUtcDt->getTimestamp();
-            $remainingSeconds = max(0, $startTs - $nowTs);
+            $isEventEnd = ($match['change_type'] === 'event_end');
+            $matchedSegment = $match['segment'];
+            $changeTimeUtc = (string) $match['change_time'];
+            $changeUtcDt = new DateTimeImmutable($changeTimeUtc, $tzUtc);
+            $changeTs = $changeUtcDt->getTimestamp();
+            $remainingSeconds = max(0, $changeTs - $nowTs);
+            $changeLocalLabel = self::formatNextEventTimeLabel($changeTimeUtc, $timezone, $nowFormatted);
+            $zeroLabel = $isEventEnd ? 'Ending now' : 'Starting now';
+            $changeIsoUtc = $changeUtcDt->format('Y-m-d\TH:i:s\Z');
 
             $results[$tid] = [
                 'tag_id' => $tid,
                 'tag_name' => $tagNamesById[$tid] ?? (string) ($matchedSegment['tag_name'] ?? ''),
+                'change_type' => $match['change_type'],
                 'event_name' => (string) ($matchedSegment['event_name'] ?? ''),
+                'header_label' => $isEventEnd ? 'Event Ends' : 'Next Event',
+                'display_label' => $isEventEnd ? 'Returns to Default' : (string) ($matchedSegment['event_name'] ?? ''),
+                'target_time' => $changeTimeUtc,
+                'target_ts' => $changeTs,
+                'target_iso_utc' => $changeIsoUtc,
                 'start_time' => (string) $matchedSegment['start_time'],
                 'end_time' => (string) $matchedSegment['end_time'],
-                'start_ts' => $startTs,
-                'start_iso_utc' => $startUtcDt->format('Y-m-d\TH:i:s\Z'),
+                'start_ts' => $changeTs,
+                'start_iso_utc' => $changeIsoUtc,
                 'priority' => (int) ($matchedSegment['priority'] ?? 0),
                 'is_generated' => !empty($matchedSegment['is_generated']),
                 'is_modified' => !empty($matchedSegment['is_modified']),
                 'remaining_seconds' => $remainingSeconds,
-                'start_local_label' => self::formatNextEventTimeLabel((string) $matchedSegment['start_time'], $timezone, $nowFormatted),
-                'initial_countdown_text' => self::formatCountdownDuration($remainingSeconds),
+                'target_local_label' => $changeLocalLabel,
+                'start_local_label' => $changeLocalLabel,
+                'initial_countdown_text' => self::formatCountdownDuration($remainingSeconds, $zeroLabel),
                 'initial_iso_duration' => self::formatIsoDuration($remainingSeconds),
             ];
         }
@@ -1854,10 +1938,10 @@ class ScheduleLogic
     /**
      * Format remaining seconds as a compact digital countdown string (e.g. "01:23:45" or "2d, 03:04:05").
      */
-    public static function formatCountdownDuration(int $seconds): string
+    public static function formatCountdownDuration(int $seconds, string $zeroLabel = 'Starting now'): string
     {
         if ($seconds <= 0) {
-            return 'Starting now';
+            return $zeroLabel;
         }
         $days = intdiv($seconds, 86400);
         $rem = $seconds % 86400;

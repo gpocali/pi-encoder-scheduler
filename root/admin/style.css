@@ -411,6 +411,11 @@ footer {
     min-width: 0;
 }
 
+.monitor-next-name.is-return-default {
+    color: #bbb;
+    font-weight: 500;
+}
+
 .monitor-next-time {
     color: #999;
     white-space: nowrap;

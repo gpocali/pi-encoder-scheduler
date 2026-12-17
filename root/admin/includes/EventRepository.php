@@ -587,12 +587,12 @@ class EventRepository
     }
 
     /**
-     * Resolve the next upcoming event (after $nowUtc) for each requested tag ID,
-     * accounting for priority preemption, recurring series, and exceptions.
+     * Resolve the next scheduled change (next event start or current live event end)
+     * for each requested tag ID, accounting for priority preemption, recurring series, and exceptions.
      *
      * @param int[] $tagIds
      * @param string|null $nowUtc Optional UTC timestamp ('Y-m-d H:i:s').
-     * @return array<int, ?array> Map of tag_id => next event metadata or null.
+     * @return array<int, ?array> Map of tag_id => next schedule change metadata or null.
      */
     public function getNextEventsByTag(array $tagIds, ?string $nowUtc = null): array
     {

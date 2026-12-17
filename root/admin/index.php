@@ -783,6 +783,15 @@ foreach ($schedule_conflicts as $sc) {
                         <?php $next_event = $status['next_event'] ?? null; ?>
                         <div class="monitor-next-event">
                             <?php if ($next_event !== null):
+                                $is_event_end = (($next_event['change_type'] ?? 'event_start') === 'event_end');
+                                $zero_text = $is_event_end ? 'Ending now' : 'Starting now';
+                                $header_label = (string) ($next_event['header_label'] ?? ($is_event_end ? 'Event Ends' : 'Next Event'));
+                                $display_label = (string) ($next_event['display_label'] ?? ($is_event_end ? 'Returns to Default' : $next_event['event_name']));
+                                $display_title = $is_event_end
+                                    ? ('Current event (' . $next_event['event_name'] . ') ends and returns to default')
+                                    : (string) $next_event['event_name'];
+                                $target_iso = (string) ($next_event['target_iso_utc'] ?? $next_event['start_iso_utc']);
+                                $target_local_label = (string) ($next_event['target_local_label'] ?? $next_event['start_local_label']);
                                 $rem_sec = (int) $next_event['remaining_seconds'];
                                 $cd_classes = 'monitor-countdown';
                                 if ($rem_sec <= 0) {
@@ -790,24 +799,27 @@ foreach ($schedule_conflicts as $sc) {
                                 } elseif ($rem_sec <= 300) {
                                     $cd_classes .= ' is-soon';
                                 }
-                                $cd_aria = 'Time until next event on ' . $status['tag_name'] . ': ' . $next_event['event_name'];
+                                $cd_aria = $is_event_end
+                                    ? ('Time until current event ends on ' . $status['tag_name'] . ' and returns to default')
+                                    : ('Time until next event on ' . $status['tag_name'] . ': ' . $next_event['event_name']);
                                 ?>
                                 <div class="monitor-next-header">
-                                    <span class="monitor-next-label"><i class="bi bi-clock" aria-hidden="true"></i> Next Event</span>
+                                    <span class="monitor-next-label"><i class="bi bi-clock" aria-hidden="true"></i> <?php echo htmlspecialchars($header_label); ?></span>
                                     <time class="<?php echo $cd_classes; ?>"
-                                        data-countdown-target="<?php echo htmlspecialchars($next_event['start_iso_utc'], ENT_QUOTES); ?>"
+                                        data-countdown-target="<?php echo htmlspecialchars($target_iso, ENT_QUOTES); ?>"
+                                        data-zero-text="<?php echo htmlspecialchars($zero_text, ENT_QUOTES); ?>"
                                         data-tag-name="<?php echo htmlspecialchars($status['tag_name'], ENT_QUOTES); ?>"
                                         datetime="<?php echo htmlspecialchars($next_event['initial_iso_duration'], ENT_QUOTES); ?>"
                                         aria-label="<?php echo htmlspecialchars($cd_aria, ENT_QUOTES); ?>"><?php echo htmlspecialchars($next_event['initial_countdown_text']); ?></time>
                                 </div>
                                 <div class="monitor-next-details">
-                                    <span class="monitor-next-name"
-                                        title="<?php echo htmlspecialchars($next_event['event_name'], ENT_QUOTES); ?>"><?php echo htmlspecialchars($next_event['event_name']); ?></span>
-                                    <span class="monitor-next-time"><?php echo htmlspecialchars($next_event['start_local_label']); ?></span>
+                                    <span class="monitor-next-name<?php echo $is_event_end ? ' is-return-default' : ''; ?>"
+                                        title="<?php echo htmlspecialchars($display_title, ENT_QUOTES); ?>"><?php echo htmlspecialchars($display_label); ?></span>
+                                    <span class="monitor-next-time"><?php echo htmlspecialchars($target_local_label); ?></span>
                                 </div>
                             <?php else: ?>
                                 <div class="monitor-next-header">
-                                    <span class="monitor-next-label"><i class="bi bi-clock" aria-hidden="true"></i> Next Event</span>
+                                    <span class="monitor-next-label"><i class="bi bi-clock" aria-hidden="true"></i> Next Change</span>
                                     <span class="monitor-countdown is-empty">--:--:--</span>
                                 </div>
                                 <div class="monitor-next-details">
@@ -2203,6 +2215,7 @@ foreach ($schedule_conflicts as $sc) {
 
             const targets = countdownEls.map(el => {
                 const targetIso = el.dataset.countdownTarget || '';
+                const zeroText = el.dataset.zeroText || 'Starting now';
                 let targetZdt = null;
                 if (hasTemporal && targetIso) {
                     try {
@@ -2212,7 +2225,7 @@ foreach ($schedule_conflicts as $sc) {
                     }
                 }
                 const targetEpochMs = Date.parse(targetIso);
-                return { el, targetZdt, targetEpochMs };
+                return { el, targetZdt, targetEpochMs, zeroText };
             }).filter(item => item.targetZdt !== null || Number.isFinite(item.targetEpochMs));
 
             if (targets.length === 0) {
@@ -2246,7 +2259,7 @@ foreach ($schedule_conflicts as $sc) {
                     const { el } = entry;
                     if (nowZdt && entry.targetZdt) {
                         if (Temporal.ZonedDateTime.compare(nowZdt, entry.targetZdt) >= 0) {
-                            el.textContent = 'Starting now';
+                            el.textContent = entry.zeroText;
                             el.dateTime = 'PT0S';
                             el.classList.remove('is-soon');
                             el.classList.add('is-starting');
@@ -2261,7 +2274,7 @@ foreach ($schedule_conflicts as $sc) {
                         });
 
                         if (remaining.sign <= 0) {
-                            el.textContent = 'Starting now';
+                            el.textContent = entry.zeroText;
                             el.dateTime = 'PT0S';
                             el.classList.remove('is-soon');
                             el.classList.add('is-starting');
@@ -2280,7 +2293,7 @@ foreach ($schedule_conflicts as $sc) {
                     } else if (Number.isFinite(entry.targetEpochMs)) {
                         const remSeconds = Math.ceil((entry.targetEpochMs - syncedNowMs) / 1000);
                         if (remSeconds <= 0) {
-                            el.textContent = 'Starting now';
+                            el.textContent = entry.zeroText;
                             el.dateTime = 'PT0S';
                             el.classList.remove('is-soon');
                             el.classList.add('is-starting');
