@@ -261,8 +261,11 @@ require_once 'auth.php';
                 <button class="time-btn" onclick="setPeriod('-3h', this)">3 Hours</button>
                 <button class="time-btn active" onclick="setPeriod('-24h', this)">24 Hours</button>
                 <button class="time-btn" onclick="setPeriod('-1week', this)">1 Week</button>
+                <button class="time-btn" onclick="setPeriod('-30d', this)">30 Days</button>
                 <button class="time-btn" onclick="setPeriod('-3month', this)">3 Months</button>
+                <button class="time-btn" onclick="setPeriod('-1year', this)">1 Year</button>
                 <button class="time-btn" onclick="setPeriod('-3year', this)">3 Years</button>
+                <button class="time-btn" onclick="setPeriod('-10year', this)">10 Years</button>
             </div>
         </div>
 
@@ -274,7 +277,7 @@ require_once 'auth.php';
                 <span class="stream-title">Network Total Demand</span>
                 <div class="stat-group">
                     <div class="live-stat" id="stat-Network_Total">--</div>
-                    <div class="peak-stat">Session Peak: <span id="peak-Network_Total">0</span></div>
+                    <div class="peak-stat">Period Peak: <span id="peak-Network_Total">0</span></div>
                 </div>
             </div>
             <div class="graph-container">
@@ -446,7 +449,7 @@ require_once 'auth.php';
                                 <span class="stream-title">${safeKey}</span>
                                 <div class="stat-group">
                                     <div class="live-stat" id="stat-${domKey}">--</div>
-                                    <div class="peak-stat">Peak: <span id="peak-${domKey}">0</span></div>
+                                    <div class="peak-stat">Period Peak: <span id="peak-${domKey}">0</span></div>
                                 </div>
                             </div>
                             <div class="metrics-row">
@@ -603,7 +606,10 @@ require_once 'auth.php';
                         }
                     }
 
-                    // Update Peak UI
+                    // Update Peak UI (prefer un-averaged VDEF MAXIMUM from backend when present)
+                    if (data.max_listeners !== null && data.max_listeners !== undefined && !isNaN(data.max_listeners)) {
+                        graphPeak = Number(data.max_listeners);
+                    }
                     if (peakEl) {
                         peakEl.innerText = Math.ceil(graphPeak).toLocaleString();
                     }
@@ -626,7 +632,7 @@ require_once 'auth.php';
                             data: ds.data,
                             borderColor: color,
                             backgroundColor: color + '44', // Transparent
-                            fill: isStacked || ds.label === 'Average',
+                            fill: isStacked || ds.label === 'Peak' || ds.label === 'Average',
                             borderWidth: 1,
                             pointRadius: 0,
                             pointHitRadius: 10
@@ -640,7 +646,7 @@ require_once 'auth.php';
                                 const d = new Date(t);
                                 if (period === '-1h' || period === '-3h') {
                                     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                                } else if (period === '-3year') {
+                                } else if (period === '-1year' || period === '-3year' || period === '-10year') {
                                     return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                                 } else {
                                     return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

@@ -66,36 +66,75 @@ $tags_param = $_GET['tags'] ?? $_GET['streams'] ?? '';
 $is_total_aggregate = ($stream === 'Total' || $stream === 'Event_Total');
 
 $max_listeners = null;
+$dev_null = (DIRECTORY_SEPARATOR === '\\') ? 'NUL' : '/dev/null';
+$range_start = $is_custom_range ? (string) $start_ts : $period;
+$range_end = $is_custom_range ? (string) $end_ts : 'now';
+
+function queryRrdMaxPeak($dev_null, $start_arg, $end_arg, $def_str, $target_var)
+{
+    $cmd_max = "rrdtool graph " . escapeshellarg($dev_null) .
+        " --start " . escapeshellarg((string) $start_arg) .
+        " --end " . escapeshellarg((string) $end_arg) .
+        $def_str .
+        " VDEF:vmax={$target_var},MAXIMUM PRINT:vmax:\"%lf\"";
+    exec($cmd_max . " 2>/dev/null", $max_out, $max_ret);
+    if ($max_ret === 0 && !empty($max_out)) {
+        foreach ($max_out as $line) {
+            $line = trim($line);
+            if (is_numeric($line) && !is_nan((float) $line)) {
+                return (float) $line;
+            }
+        }
+    }
+    return null;
+}
 
 if ($stream === 'Network_Total') {
     $files = glob("$storage_dir/*_Global.rrd");
     $i = 0;
     $sum_parts = [];
+    $def_for_max = "";
+    $m_parts = [];
+
     if ($files) {
         foreach ($files as $file) {
             $basename = basename($file, '_Global.rrd');
             if ($basename === 'Network_Total')
                 continue;
 
-            $cmd_parts[] = "DEF:val$i=$file:listeners:AVERAGE";
-            $cmd_parts[] = "DEF:max$i=$file:listeners:MAX";
-            $xport_parts[] = "XPORT:val$i:\"$basename\"";
+            $safe_file = escapeshellarg($file);
+            $cmd_parts[] = "DEF:max$i=$safe_file:listeners:MAX";
+            $cmd_parts[] = "CDEF:maxCeil$i=max$i,CEIL";
+            $xport_parts[] = "XPORT:maxCeil$i:\"$basename\"";
             $legends[] = $basename;
 
             $sum_parts[] = "max$i";
+            $def_for_max .= " DEF:m$i=$safe_file:listeners:MAX";
+            $m_parts[] = "m$i";
             $i++;
         }
 
-        if (!empty($sum_parts)) {
-            // RPN: val1,val2,ADDNAN,val3,ADDNAN...
+        $net_rrd = "$storage_dir/Network_Total_Global.rrd";
+        if (file_exists($net_rrd)) {
+            $safe_net = escapeshellarg($net_rrd);
+            $cmd_parts[] = "DEF:netMax=$safe_net:listeners:MAX";
+            $cmd_parts[] = "CDEF:netMaxCeil=netMax,CEIL";
+            $xport_parts[] = "XPORT:netMaxCeil:\"Total Peak\"";
+            $legends[] = "Total Peak";
+            $max_listeners = queryRrdMaxPeak($dev_null, $range_start, $range_end, " DEF:max_val=$safe_net:listeners:MAX", "max_val");
+        } elseif (!empty($sum_parts)) {
+            // Fallback if Network_Total_Global.rrd does not exist yet
             $cdef_expr = $sum_parts[0];
+            $rpn_tot = $m_parts[0];
             for ($k = 1; $k < count($sum_parts); $k++) {
                 $cdef_expr .= "," . $sum_parts[$k] . ",ADDNAN";
+                $rpn_tot .= "," . $m_parts[$k] . ",ADDNAN";
             }
             $cmd_parts[] = "CDEF:totalMax=$cdef_expr";
             $cmd_parts[] = "CDEF:totalMaxCeil=totalMax,CEIL";
             $xport_parts[] = "XPORT:totalMaxCeil:\"Total Peak\"";
             $legends[] = "Total Peak";
+            $max_listeners = queryRrdMaxPeak($dev_null, $range_start, $range_end, $def_for_max . " CDEF:totMax=$rpn_tot", "totMax");
         }
     }
 } elseif ($is_total_aggregate) {
@@ -127,67 +166,51 @@ if ($stream === 'Network_Total') {
     }
 
     $i = 0;
-    $avg_parts = [];
     $max_parts = [];
+    $def_for_max = "";
+    $m_parts = [];
 
     foreach ($matched_files as $tag_label => $file) {
-        $cmd_parts[] = "DEF:val$i=$file:listeners:AVERAGE";
-        $cmd_parts[] = "DEF:max$i=$file:listeners:MAX";
-        $xport_parts[] = "XPORT:val$i:\"$tag_label\"";
+        $safe_file = escapeshellarg($file);
+        $cmd_parts[] = "DEF:max$i=$safe_file:listeners:MAX";
+        $cmd_parts[] = "CDEF:maxCeil$i=max$i,CEIL";
+        $xport_parts[] = "XPORT:maxCeil$i:\"$tag_label\"";
         $legends[] = $tag_label;
 
-        $avg_parts[] = "val$i";
         $max_parts[] = "max$i";
+        $def_for_max .= " DEF:m$i=$safe_file:listeners:MAX";
+        $m_parts[] = "m$i";
         $i++;
     }
 
-    if (!empty($avg_parts)) {
-        $avg_expr = $avg_parts[0];
-        for ($k = 1; $k < count($avg_parts); $k++) {
-            $avg_expr .= "," . $avg_parts[$k] . ",ADDNAN";
+    $all_streams_included = !empty($available_streams);
+    foreach ($available_streams as $avail) {
+        if (!isset($matched_files[$avail])) {
+            $all_streams_included = false;
+            break;
         }
-        $cmd_parts[] = "CDEF:totalAvg=$avg_expr";
-        $xport_parts[] = "XPORT:totalAvg:\"Total Average\"";
-        $legends[] = "Total Average";
     }
+    $net_rrd = "$storage_dir/Network_Total_Global.rrd";
 
-    if (!empty($max_parts)) {
+    if ($node === 'Global' && $all_streams_included && file_exists($net_rrd)) {
+        $safe_net = escapeshellarg($net_rrd);
+        $cmd_parts[] = "DEF:netMax=$safe_net:listeners:MAX";
+        $cmd_parts[] = "CDEF:netMaxCeil=netMax,CEIL";
+        $xport_parts[] = "XPORT:netMaxCeil:\"Total Peak\"";
+        $legends[] = "Total Peak";
+        $max_listeners = queryRrdMaxPeak($dev_null, $range_start, $range_end, " DEF:max_val=$safe_net:listeners:MAX", "max_val");
+    } elseif (!empty($max_parts)) {
         $max_expr = $max_parts[0];
+        $rpn_tot = $m_parts[0];
         for ($k = 1; $k < count($max_parts); $k++) {
             $max_expr .= "," . $max_parts[$k] . ",ADDNAN";
+            $rpn_tot .= "," . $m_parts[$k] . ",ADDNAN";
         }
         $cmd_parts[] = "CDEF:totalMax=$max_expr";
         $cmd_parts[] = "CDEF:totalMaxCeil=totalMax,CEIL";
         $xport_parts[] = "XPORT:totalMaxCeil:\"Total Peak\"";
         $legends[] = "Total Peak";
-    }
-
-    // Compute un-averaged pure MAX aggregate listeners across the timeframe
-    if ($is_custom_range && !empty($max_parts)) {
-        $dev_null = (DIRECTORY_SEPARATOR === '\\') ? 'NUL' : '/dev/null';
-        $def_str = "";
-        $m_parts = [];
-        $mi = 0;
-        foreach ($matched_files as $tag_label => $file) {
-            $def_str .= " DEF:m$mi=$file:listeners:MAX";
-            $m_parts[] = "m$mi";
-            $mi++;
-        }
-        $rpn_tot = $m_parts[0];
-        for ($k = 1; $k < count($m_parts); $k++) {
-            $rpn_tot .= "," . $m_parts[$k] . ",ADDNAN";
-        }
-        $cmd_max = "rrdtool graph $dev_null --start $start_ts --end $end_ts$def_str CDEF:totMax=$rpn_tot VDEF:vmax=totMax,MAXIMUM PRINT:vmax:\"%lf\"";
-        exec($cmd_max, $max_out, $max_ret);
-        if ($max_ret === 0 && !empty($max_out)) {
-            foreach ($max_out as $line) {
-                $line = trim($line);
-                if (is_numeric($line) && !is_nan((float) $line)) {
-                    $max_listeners = (float) $line;
-                    break;
-                }
-            }
-        }
+        $max_listeners = queryRrdMaxPeak($dev_null, $range_start, $range_end, $def_for_max . " CDEF:totMax=$rpn_tot", "totMax");
     }
 } else {
     $rrd_file = "$storage_dir/{$stream}_{$node}.rrd";
@@ -206,28 +229,12 @@ if ($stream === 'Network_Total') {
         }
     }
     if (file_exists($rrd_file)) {
-        $cmd_parts[] = "DEF:avg=$rrd_file:listeners:AVERAGE";
-        $cmd_parts[] = "DEF:max=$rrd_file:listeners:MAX";
+        $safe_file = escapeshellarg($rrd_file);
+        $cmd_parts[] = "DEF:max=$safe_file:listeners:MAX";
         $cmd_parts[] = "CDEF:maxCeil=max,CEIL";
-        $xport_parts[] = "XPORT:avg:\"Average\"";
         $xport_parts[] = "XPORT:maxCeil:\"Peak\"";
-        $legends = ["Average", "Peak"];
-    }
-
-    // Compute pure MAX listeners across the timeframe with zero averaging
-    if ($is_custom_range && !empty($rrd_file) && file_exists($rrd_file)) {
-        $dev_null = (DIRECTORY_SEPARATOR === '\\') ? 'NUL' : '/dev/null';
-        $cmd_max = "rrdtool graph $dev_null --start $start_ts --end $end_ts DEF:max_val=$rrd_file:listeners:MAX VDEF:vmax=max_val,MAXIMUM PRINT:vmax:\"%lf\"";
-        exec($cmd_max, $max_out, $max_ret);
-        if ($max_ret === 0 && !empty($max_out)) {
-            foreach ($max_out as $line) {
-                $line = trim($line);
-                if (is_numeric($line) && !is_nan((float) $line)) {
-                    $max_listeners = (float) $line;
-                    break;
-                }
-            }
-        }
+        $legends = ["Peak"];
+        $max_listeners = queryRrdMaxPeak($dev_null, $range_start, $range_end, " DEF:max_val=$safe_file:listeners:MAX", "max_val");
     }
 }
 
@@ -242,11 +249,9 @@ if (empty($cmd_parts)) {
 }
 
 // Construct command
-if ($is_custom_range) {
-    $cmd = "rrdtool xport --start $start_ts --end $end_ts --maxrows 400 " . implode(" ", $cmd_parts) . " " . implode(" ", $xport_parts);
-} else {
-    $cmd = "rrdtool xport --start $period --end now --maxrows 400 " . implode(" ", $cmd_parts) . " " . implode(" ", $xport_parts);
-}
+$cmd = "rrdtool xport --start " . escapeshellarg((string) $range_start) .
+    " --end " . escapeshellarg((string) $range_end) .
+    " --maxrows 400 " . implode(" ", $cmd_parts) . " " . implode(" ", $xport_parts);
 
 // Execute
 exec($cmd . " 2>&1", $output, $return_var);

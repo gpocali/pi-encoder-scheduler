@@ -1692,7 +1692,7 @@ foreach ($schedule_conflicts as $sc) {
                     <div id="eventStatsPeak" style="font-size:1.6rem; font-weight:bold; color:#ff5555;">--</div>
                 </div>
                 <div>
-                    <div style="font-size:0.75rem; color:#888; text-transform:uppercase;">Average Listeners</div>
+                    <div style="font-size:0.75rem; color:#888; text-transform:uppercase;">Avg (Peak Bins)</div>
                     <div id="eventStatsAvg" style="font-size:1.6rem; font-weight:bold; color:#4db8ff;">--</div>
                 </div>
                 <div>
@@ -1718,7 +1718,7 @@ foreach ($schedule_conflicts as $sc) {
                 <canvas id="eventStatsChart" style="width:100%; height:100%;"></canvas>
             </div>
             <div style="margin-top:10px; font-size:0.75rem; color:#666; text-align:right;">
-                Source: Station RRD Metrics Database &bull; Window bounded strictly to event duration
+                Source: Station RRD Metrics Database (Peak-Only) &bull; Window bounded strictly to event duration
             </div>
         </div>
     </div>
@@ -1983,41 +1983,34 @@ foreach ($schedule_conflicts as $sc) {
                 const totalPoints = filteredLabels.length;
                 const isTotal = (currentStatsStream === 'Total');
 
-                // Extract valid series points
-                let avgValues = [];
+                // Extract valid series points (Peak-only RRD series)
                 let peakValues = [];
 
                 if (isTotal) {
                     const totalPeakDs = filteredDatasets.find(ds => ds.label === 'Total Peak');
-                    peakValues = totalPeakDs ? totalPeakDs.data.filter(v => typeof v === 'number' && !isNaN(v)) : [];
-
-                    const totalAvgDs = filteredDatasets.find(ds => ds.label === 'Total Average');
-                    if (totalAvgDs) {
-                        avgValues = totalAvgDs.data.filter(v => typeof v === 'number' && !isNaN(v));
+                    if (totalPeakDs) {
+                        peakValues = totalPeakDs.data.filter(v => typeof v === 'number' && !isNaN(v));
                     } else {
-                        // Sum tag averages at each timestamp
+                        // Sum tag peaks at each timestamp
                         const tagDs = filteredDatasets.filter(ds => ds.label !== 'Total Peak' && ds.label !== 'Total Average');
                         for (let i = 0; i < totalPoints; i++) {
                             let sum = 0;
                             let hasVal = false;
                             tagDs.forEach(ds => {
-                                if (typeof ds.data[i] === 'number') {
+                                if (typeof ds.data[i] === 'number' && !isNaN(ds.data[i])) {
                                     sum += ds.data[i];
                                     hasVal = true;
                                 }
                             });
-                            if (hasVal) avgValues.push(sum);
+                            if (hasVal) peakValues.push(sum);
                         }
                     }
                 } else {
-                    const peakDs = filteredDatasets.find(ds => ds.label === 'Peak');
+                    const peakDs = filteredDatasets.find(ds => ds.label === 'Peak') || filteredDatasets[0];
                     peakValues = peakDs ? peakDs.data.filter(v => typeof v === 'number' && !isNaN(v)) : [];
-
-                    const avgDs = filteredDatasets.find(ds => ds.label === 'Average') || filteredDatasets[0];
-                    avgValues = avgDs ? avgDs.data.filter(v => typeof v === 'number' && !isNaN(v)) : [];
                 }
 
-                if (avgValues.length === 0 && peakValues.length === 0 && (data.max_listeners === null || data.max_listeners === undefined)) {
+                if (peakValues.length === 0 && (data.max_listeners === null || data.max_listeners === undefined)) {
                     emptyEl.style.display = 'flex';
                     if (eventStatsChartInstance) {
                         eventStatsChartInstance.destroy();
@@ -2028,25 +2021,19 @@ foreach ($schedule_conflicts as $sc) {
                 }
 
                 // Peak listeners: true MAX value with ZERO averaging
-                // Priority:
-                // 1) data.max_listeners from RRDTool VDEF MAXIMUM calculation
-                // 2) Math.max of raw Peak / Total Peak dataset points (MAX consolidation)
-                // 3) Math.max of raw Average points (fallback)
                 let peak = null;
                 if (data.max_listeners !== null && data.max_listeners !== undefined && !isNaN(data.max_listeners)) {
                     peak = Number(data.max_listeners);
                 } else if (peakValues.length > 0) {
                     peak = Math.max(...peakValues);
-                } else if (avgValues.length > 0) {
-                    peak = Math.max(...avgValues);
                 }
 
-                let min = avgValues.length > 0 ? Math.min(...avgValues) : 0;
-                let avg = avgValues.length > 0 ? (avgValues.reduce((a, b) => a + b, 0) / avgValues.length) : 0;
+                let min = peakValues.length > 0 ? Math.min(...peakValues) : 0;
+                let avg = peakValues.length > 0 ? (peakValues.reduce((a, b) => a + b, 0) / peakValues.length) : 0;
 
                 document.getElementById('eventStatsPeak').innerText = (peak !== null) ? Math.ceil(peak).toLocaleString() : '--';
-                document.getElementById('eventStatsAvg').innerText = (avgValues.length > 0) ? (Math.round(avg * 10) / 10).toLocaleString() : '--';
-                document.getElementById('eventStatsMin').innerText = (avgValues.length > 0) ? Math.floor(min).toLocaleString() : '--';
+                document.getElementById('eventStatsAvg').innerText = (peakValues.length > 0) ? (Math.round(avg * 10) / 10).toLocaleString() : '--';
+                document.getElementById('eventStatsMin').innerText = (peakValues.length > 0) ? Math.floor(min).toLocaleString() : '--';
                 document.getElementById('eventStatsPoints').innerText = totalPoints.toLocaleString();
 
                 // Prepare Chart.js
@@ -2063,14 +2050,13 @@ foreach ($schedule_conflicts as $sc) {
 
                 const colors = ['#4db8ff', '#2ecc71', '#ff9800', '#e91e63', '#9c27b0'];
                 const chartDatasets = datasetsToDraw.map((ds, index) => {
-                    const isPeak = (ds.label === 'Peak');
-                    const color = isTotal ? colors[index % colors.length] : (isPeak ? '#ff5555' : '#4db8ff');
+                    const color = isTotal ? colors[index % colors.length] : '#4db8ff';
                     return {
-                        label: isTotal ? ds.label : (isPeak ? 'Peak (Max)' : 'Average'),
+                        label: isTotal ? ds.label : 'Peak (Max)',
                         data: ds.data,
                         borderColor: color,
-                        backgroundColor: isTotal ? (color + '33') : (isPeak ? 'rgba(255, 85, 85, 0.08)' : 'rgba(77, 184, 255, 0.2)'),
-                        fill: isTotal || !isPeak,
+                        backgroundColor: isTotal ? (color + '33') : 'rgba(77, 184, 255, 0.2)',
+                        fill: true,
                         borderWidth: 2,
                         pointRadius: totalPoints <= 25 ? 3 : 0,
                         pointHoverRadius: 5,

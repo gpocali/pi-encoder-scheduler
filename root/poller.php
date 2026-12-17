@@ -38,35 +38,27 @@ if (!is_dir($storage_dir))
 
 // 3. RRD DEFINITIONS
 
-// Definition A: Node Metrics (Short Term / High Res)
-// 1m resolution for 24h
-// 1h resolution for 3 Months (2160 hours)
-function create_node_rrd($filename)
+// Unified Peak-Only Capacity Planning RRD:
+// - 1m peak resolution for 30 days (43,200 rows)
+// - 1h peak resolution for 10 years (87,660 rows)
+// Coarsest condensation is 1 hour, peak-only (no averaging).
+function create_peak_rrd($filename)
 {
-    $cmd = "rrdtool create $filename --step 60 " .
+    $cmd = "rrdtool create " . escapeshellarg($filename) . " --step 60 " .
         "DS:listeners:GAUGE:120:0:U " .
-        "RRA:AVERAGE:0.5:1:1440 " .
-        "RRA:MAX:0.5:1:1440 " .
-        "RRA:AVERAGE:0.5:60:2160 " .
-        "RRA:MAX:0.5:60:2160";
+        "RRA:MAX:0.5:1:43200 " .
+        "RRA:MAX:0.5:60:87660";
     shell_exec($cmd);
 }
 
-// Definition B: Global Aggregates (Long Term / Capacity Planning)
-// 1m resolution for 24h
-// 1h resolution for 3 Months
-// 1d resolution for 3 Years (1095 days)
+function create_node_rrd($filename)
+{
+    create_peak_rrd($filename);
+}
+
 function create_aggregate_rrd($filename)
 {
-    $cmd = "rrdtool create $filename --step 60 " .
-        "DS:listeners:GAUGE:120:0:U " .
-        "RRA:AVERAGE:0.5:1:1440 " .
-        "RRA:MAX:0.5:1:1440 " .
-        "RRA:AVERAGE:0.5:60:2160 " .
-        "RRA:MAX:0.5:60:2160 " .
-        "RRA:AVERAGE:0.5:1440:1095 " .
-        "RRA:MAX:0.5:1440:1095";
-    shell_exec($cmd);
+    create_peak_rrd($filename);
 }
 
 // Collect configured stream names so totals are consistently initialized
@@ -80,7 +72,12 @@ $configured_streams = array_keys($configured_streams);
 
 // 4. MAIN POLLER LOOP
 echo "Starting Poller...\n";
-$last_rrd_update = 0;
+$current_bucket = intdiv(time(), 60);
+$bucket_peaks = [
+    'nodes' => [],
+    'streams' => [],
+    'grand_total' => null
+];
 
 while (true) {
     $start_time = time();
@@ -98,11 +95,8 @@ while (true) {
         $live_data['totals'][$stream_name] = ['total' => 0, 'high' => 0, 'med' => 0, 'low' => 0];
     }
 
-    // Structure for RRD Queuing
-    $rrd_updates = [
-        'nodes' => [],     // Key: WRHU_Origin-NY
-        'aggregates' => [] // Key: WRHU
-    ];
+    // Per-cycle node metrics for 60s peak tracking
+    $cycle_nodes = [];
     $polled_streams = [];
 
     // --- A. FETCH DATA ---
@@ -123,7 +117,7 @@ while (true) {
 
             // Prepare node array in JSON
             $live_data['nodes'][$node_name] = [];
-			$nodeTotal = 0;
+            $nodeTotal = 0;
 
             foreach ($lines as $line) {
                 $line = trim($line);
@@ -143,7 +137,7 @@ while (true) {
                             $live_data['totals'][$k] = ['total' => 0, 'high' => 0, 'med' => 0, 'low' => 0];
                         }
                         if (!isset($live_data['nodes'][$node_name][$k])) {
-                            $live_data['nodes'][$node_name][$k] = ['total' => 0, 'high' => 0, 'low' => 0];
+                            $live_data['nodes'][$node_name][$k] = ['total' => 0, 'high' => 0, 'med' => 0, 'low' => 0];
                         }
 
                         // 2. Populate JSON Data
@@ -151,16 +145,16 @@ while (true) {
                             $live_data['totals'][$k]['total'] += $val;
                             $live_data['nodes'][$node_name][$k]['total'] += $val;
                             $live_data['grand_total'] += $val;
-							$nodeTotal += $val;
-							echo $val."\n";
+                            $nodeTotal += $val;
+                            echo $val . "\n";
 
-                            // Queue RRD Updates
-                            $rrd_updates['nodes']["{$k}_{$node_name}"] = $val;
+                            $cycle_nodes["{$k}_{$node_name}"] = $val;
                         } elseif ($metric == 'high') {
                             $live_data['totals'][$k]['high'] += $val;
                             $live_data['nodes'][$node_name][$k]['high'] += $val;
                         } elseif ($metric == 'medium') {
                             $live_data['totals'][$k]['med'] += $val;
+                            $live_data['nodes'][$node_name][$k]['med'] += $val;
                         } elseif ($metric == 'low') {
                             $live_data['totals'][$k]['low'] += $val;
                             $live_data['nodes'][$node_name][$k]['low'] += $val;
@@ -168,10 +162,10 @@ while (true) {
                     }
                 }
             }
-			echo $node_name.": ".$nodeTotal."\n";
+            echo $node_name . ": " . $nodeTotal . "\n";
         } else {
-			echo "No output from ".$node_name.".\n";
-		}
+            echo "No output from " . $node_name . ".\n";
+        }
     }
 
     // --- B. SAVE JSON (Instant Live View, atomic write) ---
@@ -181,36 +175,65 @@ while (true) {
         rename($tmp_file, $json_file);
     }
 
-    // --- C. UPDATE RRDs (Every 60s) ---
-    if (time() - $last_rrd_update >= 60) {
-        echo "Updating RRDs... ";
+    // --- C. FLUSH COMPLETED 60s PEAK BUCKET ON MINUTE BOUNDARY ---
+    $now_bucket = intdiv(time(), 60);
+    if ($now_bucket > $current_bucket) {
+        $flush_ts = ($current_bucket + 1) * 60;
+        if (!empty($bucket_peaks['nodes']) || !empty($bucket_peaks['streams']) || $bucket_peaks['grand_total'] !== null) {
+            echo "Updating RRDs at step {$flush_ts}... ";
 
-        // 1. Node Specific RRDs (Short Retention)
-        foreach ($rrd_updates['nodes'] as $key => $val) {
-            $f = "$storage_dir/{$key}.rrd";
-            if (!file_exists($f))
-                create_node_rrd($f);
-            shell_exec("rrdtool update $f N:$val");
+            // 1. Node Specific RRDs
+            foreach ($bucket_peaks['nodes'] as $key => $val) {
+                $f = "$storage_dir/{$key}.rrd";
+                if (!file_exists($f))
+                    create_node_rrd($f);
+                shell_exec("rrdtool update " . escapeshellarg($f) . " {$flush_ts}:{$val}");
+            }
+
+            // 2. Stream Aggregate RRDs (simultaneous sum peak within the 60s window)
+            foreach ($bucket_peaks['streams'] as $key => $val) {
+                $f = "$storage_dir/{$key}_Global.rrd";
+                if (!file_exists($f))
+                    create_aggregate_rrd($f);
+                shell_exec("rrdtool update " . escapeshellarg($f) . " {$flush_ts}:{$val}");
+            }
+
+            // 3. Network Total RRD (simultaneous grand total peak within the 60s window)
+            if ($bucket_peaks['grand_total'] !== null) {
+                $f = "$storage_dir/Network_Total_Global.rrd";
+                if (!file_exists($f))
+                    create_aggregate_rrd($f);
+                shell_exec("rrdtool update " . escapeshellarg($f) . " {$flush_ts}:{$bucket_peaks['grand_total']}");
+            }
+
+            echo "Done.\n";
         }
 
-        // 2. Stream Aggregate RRDs (Long Retention) - only when stream actually polled
-        foreach ($polled_streams as $key => $_) {
-            $f = "$storage_dir/{$key}_Global.rrd";
-            if (!file_exists($f))
-                create_aggregate_rrd($f);
-            shell_exec("rrdtool update $f N:" . $live_data['totals'][$key]['total']);
-        }
+        $bucket_peaks = [
+            'nodes' => [],
+            'streams' => [],
+            'grand_total' => null
+        ];
+        $current_bucket = $now_bucket;
+    }
 
-        // 3. Network Total RRD (Long Retention) - avoid recording fake zeros on total node outage
-        if ($live_data['nodes_responding'] > 0) {
-            $f = "$storage_dir/Network_Total_Global.rrd";
-            if (!file_exists($f))
-                create_aggregate_rrd($f);
-            shell_exec("rrdtool update $f N:" . $live_data['grand_total']);
-        }
-
-        echo "Done.\n";
-        $last_rrd_update = time();
+    // --- D. ACCUMULATE CURRENT CYCLE INTO 60s WORST-CASE PEAK BUCKET ---
+    foreach ($cycle_nodes as $key => $val) {
+        $bucket_peaks['nodes'][$key] = isset($bucket_peaks['nodes'][$key])
+            ? max($bucket_peaks['nodes'][$key], $val)
+            : $val;
+    }
+    foreach ($polled_streams as $key => $_) {
+        $stream_total = $live_data['totals'][$key]['total'];
+        $bucket_peaks['streams'][$key] = isset($bucket_peaks['streams'][$key])
+            ? max($bucket_peaks['streams'][$key], $stream_total)
+            : $stream_total;
+    }
+    if ($live_data['nodes_responding'] > 0) {
+        $gt = $live_data['grand_total'];
+        $bucket_peaks['grand_total'] = ($bucket_peaks['grand_total'] !== null)
+            ? max($bucket_peaks['grand_total'], $gt)
+            : $gt;
     }
 
     // Smart Sleep (aim for ~3s cycle)

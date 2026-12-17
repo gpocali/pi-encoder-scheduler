@@ -37,7 +37,7 @@ if ($stream === 'Network_Total') {
         $color = $colors[$i % count($colors)];
 
         // DEF:stream1=...
-        $cmd_parts[] = "DEF:val$i=$file:listeners:AVERAGE";
+        $cmd_parts[] = "DEF:val$i=$file:listeners:MAX";
 
         // CDEF to calculate stack (if i>0, add previous)
         // This is complex in RRD, so we use the AREA:STACK command which is easier
@@ -66,10 +66,8 @@ $cmd = "rrdtool graph - " .
     "--width 400 --height 120 " .
     "--color CANVAS#1e1e1e --color BACK#1e1e1e --color FONT#cccccc " .
     "--border 0 " .
-    "DEF:avg_listeners=$rrd_file:listeners:AVERAGE " .
     "DEF:max_listeners=$rrd_file:listeners:MAX " .
-    "AREA:avg_listeners#4db8ffaa:\"Average\" " .
-    "LINE1:max_listeners#ff5555:\"Peak\" ";
+    "AREA:max_listeners#4db8ffaa:\"Peak\" ";
 
 passthru($cmd);
 ?>
